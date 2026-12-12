@@ -55,7 +55,7 @@ except Exception:  # noqa: BLE001 - chybí tzdata -> UTC
 MAX_DAILY_MIXES = 6
 # MIX-NOVE zkouška (Kryštof 12. 12., otázka 4 🅰️): nové Denní mixy ze
 # společného řadiče jen těmto profilům, vedle starých; po týdnu porovnat.
-MIX_NOVE_TRIAL = {"demo-user"}
+MIX_NOVE_TRIAL: set[str] = set()  # 12. 12.: přeskládání zamítnuto (Kryštof), čeká na v2
 MIX_NOVE_NEW_SHARE = 0.5  # otázka 2 🅰️: zhruba půl na půl, nové náhodně
 DAILY_MIX_SIZE = 40
 FAMILIAR_SHARE = 0.75  # 25 % nových (rešerše 7t; Spotify Daily Mix ~25 %)
