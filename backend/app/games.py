@@ -172,6 +172,14 @@ GAMES: list[Game] = [
                    "Channel X", "Rebel Radio", "Space 103.2", "The Lowdown 91.1", "Vinewood Boulevard Radio", "Soulwax FM",
                    "WorldWide FM", "East Los FM", "Radio Mirror Park", "The Blue Ark", "Blonded Los Santos 97.8"),
          hints=("gta 5", "gta v", "gta5", "gtav", "grand theft auto v", "grand theft auto 5", "gta online")),
+    # GTA VI (Kryštof 26. 11.: „Chybi tady gta6 radia“) -- jen konzole, bez
+    # Steamu; obrázek z Wikipedie. 21 hudebních stanic podle titulků hry.
+    Game("gta-6", "Grand Theft Auto VI", 2026, ("Rockstar Games",), "gta", wiki="Grand Theft Auto VI", tags=("new",),
+         stations=("AfroBank FM", "Back Country Radio", "CircoLoco Records Radio", "Cocoteo FM", "Dirty South Classics",
+                   "Emotion 98.3", "Flash FM", "Gloriana Blues Radio", "Honey FM", "Kaleidoscope FM", "Leonida Jazz Radio",
+                   "Radio La Ola", "Radio On-U", "Stockyard FM", "Symphony FM", "The Chamber 106.6", "The Vault Radio",
+                   "Vice City FM", "Vice City Rap Radio", "V-Rock", "WorldWide FM"),
+         hints=("gta 6", "gta vi", "gta6", "gtavi", "grand theft auto vi", "grand theft auto 6", "leonida")),
     # Česká stopa
     Game("kcd", "Kingdom Come: Deliverance", 2018, ("Jan Valta", "Adam Sporka"), "kingdom-come", steam=379430, tags=("czech", "epic")),
     Game("kcd2", "Kingdom Come: Deliverance II", 2025, ("Jan Valta",), "kingdom-come", steam=1771300, tags=("czech", "new", "epic")),
@@ -605,7 +613,7 @@ async def page(cat: Catalog | None = None) -> dict[str, Any]:
             ],
         }
 
-    key = "games:page:v12" if cat.ns == "games" else f"{cat.ns}:page:{cat.page_version}"
+    key = "games:page:v13" if cat.ns == "games" else f"{cat.ns}:page:{cat.page_version}"
     return await cached_json(key, DAY, build, is_empty=lambda v: not v.get("rows"))
 
 
@@ -622,7 +630,8 @@ async def stations(game: Game) -> list[str]:
         return []
     img = await images(game)
     dz = get_deezer_client()
-    hints = [fold(h) for h in game.hints]
+    # Celá slova: „gta vi“ nesmí chytit „GTA Vice City“ (GTA VI, 12. 12.).
+    hints = [re.compile(rf"(?<!\w){re.escape(fold(h))}(?!\w)") for h in game.hints]
 
     async def one(station: str) -> str | None:
         async def fetch() -> dict[str, Any]:
@@ -631,7 +640,7 @@ async def stations(game: Game) -> list[str]:
                 for p in await browse.search_playlists(query, limit=12, min_tracks=8, max_tracks=200):
                     title = fold(p["title"])
                     words = set(_words(p["title"]))
-                    if all(_covered(w, words) for w in want) and any(h in title for h in hints):
+                    if all(_covered(w, words) for w in want) and any(h.search(title) for h in hints):
                         return {"deezerId": p["deezerId"]}
             return {}
 
@@ -708,7 +717,7 @@ async def series_page(series_id: str, cat: Catalog | None = None) -> dict[str, A
             "playlistId": await _series_playlist(cat, series_id, cards, station_ids), "stationIds": station_ids,
         }
 
-    key = f"games:series:v10:{series_id}" if cat.ns == "games" else f"{cat.ns}:series:{cat.page_version}:{series_id}"
+    key = f"games:series:v11:{series_id}" if cat.ns == "games" else f"{cat.ns}:series:{cat.page_version}:{series_id}"
     return await cached_json(key, DAY, build, is_empty=lambda v: not v.get("games"))
 
 

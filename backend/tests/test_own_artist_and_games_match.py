@@ -102,3 +102,17 @@ def test_valve_is_a_label():
     from app.games import _LABELS
 
     assert "valve" in _LABELS
+
+
+def test_gta6_hints_do_not_match_vice_city():
+    import re
+
+    from app.download_match import fold
+    from app.games import GAMES
+
+    gta6 = next(g for g in GAMES if g.slug == "gta-6")
+    assert len(gta6.stations) == 21
+    hints = [re.compile(rf"(?<!\w){re.escape(fold(h))}(?!\w)") for h in gta6.hints]
+    hit = lambda t: any(h.search(fold(t)) for h in hints)  # noqa: E731
+    assert hit("GTA VI - Flash FM") and hit("Flash FM (GTA 6)") and hit("Grand Theft Auto VI: V-Rock")
+    assert not hit("GTA Vice City - Flash FM") and not hit("Grand Theft Auto: Vice City V-Rock")
