@@ -894,6 +894,15 @@ async def build_daily_mixes() -> int:
         _clear_playlists, g.home_user(), [f"personal:daily-mix:{n}" for n in range(built + 1, MAX_DAILY_MIXES + 1)]
     )
     g._save_snapshot("personal:daily-mixes", {"stamp": day, "count": built})
+    from app.home import daily_v2
+
+    if g.home_user() in daily_v2.TRIAL:
+        # MIX-NOVE v2 zkouška vedle starých (Kryštof 12. 12.); chyba nesmí shodit staré mixy.
+        try:
+            n = await daily_v2.build(g.home_user(), day)
+            logger.info("home: Denní mixy v2 (zkouška) -- %d mixů", n)
+        except Exception:  # noqa: BLE001
+            logger.exception("home: Denní mixy v2 (zkouška) selhaly")
     if trial:
         await _save_mix_nove_trial(taste, trial_results)
     g._save_snapshot("personal:daily-mix-groups", {"groups": groups})
