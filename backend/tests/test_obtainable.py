@@ -31,6 +31,25 @@ def test_selhana_nahradi_jina_verze_nebo_vypadne():
     assert swap_failed(ids) == expected
 
 
+def test_nestazena_verze_ustoupi_stazene():
+    """12. 12.: Denní mix měl nestaženou verzi „Fake You Out“, stažená ležela
+    vedle -> do mixu jde stažená. Nestažená bez stažené verze zůstává."""
+    with Session(engine) as s:
+        artist = Artist(name="Pilots " + _RUN)
+        s.add(artist)
+        s.flush()
+        odd = Recording(title="Fake You Out", artist_id=artist.id)
+        have = Recording(title="Fake You Out", artist_id=artist.id)
+        fresh = Recording(title="Brand New " + _RUN, artist_id=artist.id)
+        s.add_all([odd, have, fresh])
+        s.flush()
+        s.add(MediaAsset(recording_id=have.id, status=MediaAssetStatus.AVAILABLE, storage_path="/y"))
+        s.commit()
+        ids = [odd.id, fresh.id]
+        expected = [have.id, fresh.id]
+    assert swap_failed(ids) == expected
+
+
 def test_pri_otevreni_mixu_vymeni_selhanou_jen_ve_vygenerovanem():
     """A6: stažení selhalo až po sestavení mixu -> výměna při otevření;
     vlastní playlist uživatele zůstává, jak ho udělal."""

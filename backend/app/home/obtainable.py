@@ -37,9 +37,9 @@ def _failed(session: Session, ids: list[str]) -> set[str]:
     )
 
 
-def _twin(session: Session, recording: Recording, taken: set[str]) -> str | None:
+def _twin(session: Session, recording: Recording, taken: set[str], *, available_only: bool = False) -> str | None:
     """Jiná nahrávka téhož interpreta se stejným názvem (bez závorek), která
-    neselhala; stažená má přednost."""
+    neselhala; stažená má přednost. `available_only` = jen už stažená."""
     key = normalize_title(recording.title or "")
     if not key or not recording.artist_id:
         return None
@@ -55,7 +55,20 @@ def _twin(session: Session, recording: Recording, taken: set[str]) -> str | None
         if status == MediaAssetStatus.AVAILABLE:
             return other.id
         best = best or other.id
-    return best
+    return None if available_only else best
+
+
+def _not_downloaded(session: Session, ids: list[str]) -> set[str]:
+    if not ids:
+        return set()
+    have = set(
+        session.exec(
+            select(MediaAsset.recording_id).where(
+                MediaAsset.recording_id.in_(ids), MediaAsset.status == MediaAssetStatus.AVAILABLE
+            )
+        ).all()
+    )
+    return set(ids) - have
 
 
 def _replace(ids: list[str], swaps: dict[str, str | None]) -> list[str]:
@@ -68,11 +81,12 @@ def _replace(ids: list[str], swaps: dict[str, str | None]) -> list[str]:
 
 
 def swap_failed(ids: list[str]) -> list[str]:
-    """Synchronní, jen z katalogu (pro ukládání mixů)."""
+    """Synchronní, jen z katalogu (pro ukládání mixů). Nestažená skladba,
+    jejíž jiná verze už stažená je, se taky vymění (12. 12.: v Denním mixu
+    byla nesehnatelná verze „Fake You Out“, stažená verze ležela vedle;
+    appka se pokoušela o stažení a hrála až po minutách)."""
     with Session(engine) as session:
         failed = _failed(session, ids)
-        if not failed:
-            return ids
         taken = set(ids)
         swaps: dict[str, str | None] = {}
         for rid in failed:
@@ -81,7 +95,13 @@ def swap_failed(ids: list[str]) -> list[str]:
             if twin:
                 taken.add(twin)
             swaps[rid] = twin
-    return _replace(ids, swaps)
+        for rid in _not_downloaded(session, [r for r in ids if r not in failed]):
+            recording = session.get(Recording, rid)
+            twin = _twin(session, recording, taken, available_only=True) if recording else None
+            if twin:
+                taken.add(twin)
+                swaps[rid] = twin
+    return _replace(ids, swaps) if swaps else ids
 
 
 # Vygenerované mixy, kde se nesehnatelná skladba vyměňuje i při otevření
