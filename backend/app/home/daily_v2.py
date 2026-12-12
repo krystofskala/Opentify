@@ -27,6 +27,7 @@ import logging
 import math
 import random
 from collections import Counter
+from datetime import timedelta
 
 from app.home import generators as g
 from app.home import personal_mixes as pm
@@ -43,20 +44,45 @@ MIN_MIX_SIZE = 15
 MAX_MIXES = 6
 _TOP_ARTISTS = 30
 _EXTRA_ARTISTS = 200
+CORE = 5
 
 
-def artist_weights(taste: pm.Taste) -> Counter:
+def year_listens(user_id: str) -> tuple[Counter, dict]:
+    """Poslechy za posledních 365 dní jako v první verzi. Tehdy (28. 9.) ještě
+    nebyla importovaná celá historie; s 121 tisíci poslechy za roky spolkla
+    první skupina 91 interpretů (Beatles až Fleetwood Mac)."""
+    from sqlmodel import Session, select
+
+    from app.db import engine
+    from app.models import Listen
+
+    since = utcnow() - timedelta(days=365)
+    counts: Counter = Counter()
+    last: dict = {}
+    with Session(engine) as session:
+        for rid, played in session.exec(
+            select(Listen.recording_id, Listen.played_at).where(Listen.user_id == user_id, Listen.played_at >= since)
+        ).all():
+            counts[rid] += 1
+            if rid not in last or played > last[rid]:
+                last[rid] = played
+    return counts, last
+
+
+def artist_weights(taste: pm.Taste, counts: Counter | None = None, last_played: dict | None = None) -> Counter:
     """Váha interpreta přesně jako v první verzi (srdíčko 3, poslech 1,
-    čerstvost 2·e^(-dny/30), knihovna 0,2)."""
+    čerstvost 2·e^(-dny/30), knihovna 0,2); poslechy za poslední rok."""
     now = utcnow()
+    counts = taste.listen_counts if counts is None else counts
+    last_played = taste.last_played if last_played is None else last_played
     liked = set(taste.liked)
     weights: Counter = Counter()
     for recording_id, artist_id in taste.artist_of.items():
         w = 0.0
         if recording_id in liked:
             w += 3.0
-        w += float(taste.listen_counts.get(recording_id, 0))
-        last = taste.last_played.get(recording_id)
+        w += float(counts.get(recording_id, 0))
+        last = last_played.get(recording_id)
         if last is not None:
             w += 2.0 * math.exp(-max(0, (now - pm._aware(last)).days) / 30)
         if recording_id in taste.library:
@@ -86,17 +112,23 @@ async def clusters_v1(taste: pm.Taste, weights: Counter) -> list[pm.Cluster]:
         return len(a & b) / min(len(a), len(b)) if a and b else 0.0
 
     clusters: list[pm.Cluster] = []
+    core: dict[int, set[str]] = {}
     for artist_id in top:
         signature = related.get(artist_id)
         if signature is None:
             continue
-        scored = [(similarity(signature, c.signature), c) for c in clusters]
+        # Porovnává se s JÁDREM skupiny (prvních 5 interpretů), ne s celým
+        # nafouknutým podpisem -- jinak se k velké skupině přidá skoro každý.
+        scored = [(similarity(signature, core[id(c)]), c) for c in clusters]
         best_score, best = max(scored, key=lambda x: x[0], default=(0.0, None))
         if best is not None and best_score >= 0.12:
             best.artists.append(artist_id)
             best.signature |= signature
+            if len(best.artists) <= CORE:
+                core[id(best)] |= signature
         elif len(clusters) < MAX_MIXES:
             clusters.append(pm.Cluster(artists=[artist_id], signature=set(signature)))
+            core[id(clusters[-1])] = set(signature)
         elif best is not None and best_score >= 0.04:
             best.artists.append(artist_id)
             best.signature |= signature
@@ -107,12 +139,12 @@ async def clusters_v1(taste: pm.Taste, weights: Counter) -> list[pm.Cluster]:
         dz = await pm._deezer_id(taste, artist_id)
         if dz is None:
             continue
-        direct = next((c for c in clusters if dz in c.signature), None)
+        direct = next((c for c in clusters if dz in core[id(c)]), None)
         if direct is not None:
             direct.artists.append(artist_id)
             continue
         rel = {str(r["id"]) for r in await pm._related(dz) if r.get("id")}
-        overlap = max(((len(rel & c.signature), c) for c in clusters), key=lambda x: x[0], default=(0, None))
+        overlap = max(((len(rel & core[id(c)]), c) for c in clusters), key=lambda x: x[0], default=(0, None))
         if overlap[1] is not None and overlap[0] >= 2:
             overlap[1].artists.append(artist_id)
     for cluster in clusters:
@@ -127,11 +159,12 @@ async def build(user_id: str, day: str) -> int:
     from app.home.taste_bridge import artist_styles
 
     taste = await asyncio.to_thread(pm.load_taste, user_id)
-    weights = artist_weights(taste)
+    counts, last = await asyncio.to_thread(year_listens, user_id)
+    weights = artist_weights(taste, counts, last)
     clusters = await clusters_v1(taste, weights)
     gd = await asyncio.to_thread(guard.load, user_id)
     known = taste.known
-    liked_or_played = set(taste.liked) | set(taste.listen_counts)
+    liked_or_played = set(taste.liked) | set(counts)
     used: set[str] = set()
     built: list[tuple[list[str], str, list[str], dict[str, str]]] = []
     for index, cluster in enumerate(clusters, start=1):
