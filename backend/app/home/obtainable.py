@@ -39,18 +39,34 @@ def _failed(session: Session, ids: list[str]) -> set[str]:
 
 def _twin(session: Session, recording: Recording, taken: set[str], *, available_only: bool = False) -> str | None:
     """Jiná nahrávka téhož interpreta se stejným názvem (bez závorek), která
-    neselhala; stažená má přednost. `available_only` = jen už stažená."""
+    neselhala; stažená má přednost. `available_only` = jen už stažená a jen
+    STEJNÁ verze (stejná slova verze v názvu): nestažená studiová nesmí
+    ustoupit instrumentálce, živé ani akustické (zkouška 12. 12.: „Brooklyn
+    Baby“ -> „(instrumental)“)."""
+    from app.download_match import version_words
+
     key = normalize_title(recording.title or "")
     if not key or not recording.artist_id:
         return None
-    rows = session.exec(
+    query = (
         select(Recording, MediaAsset.status)
         .join(MediaAsset, MediaAsset.recording_id == Recording.id, isouter=True)
         .where(Recording.artist_id == recording.artist_id, Recording.id != recording.id)
-    ).all()
+    )
+    if available_only:
+        query = query.where(MediaAsset.status == MediaAssetStatus.AVAILABLE)
+        # Rychlé předsítko (Beatles mají tisíce nahrávek; otevření mixu
+        # trvalo až 2,4 s): stejné první 3 znaky, jen když jsou ASCII.
+        head = (recording.title or "").strip()[:3]
+        if len(head) == 3 and head.isascii():
+            query = query.where(Recording.title.ilike(f"{head}%"))  # type: ignore[attr-defined]
+    rows = session.exec(query).all()
+    versions = version_words(recording.title or "") if available_only else None
     best = None
     for other, status in rows:
         if other.id in taken or status == MediaAssetStatus.FAILED or normalize_title(other.title or "") != key:
+            continue
+        if versions is not None and version_words(other.title or "") != versions:
             continue
         if status == MediaAssetStatus.AVAILABLE:
             return other.id
@@ -80,27 +96,34 @@ def _replace(ids: list[str], swaps: dict[str, str | None]) -> list[str]:
     return out
 
 
-def swap_failed(ids: list[str]) -> list[str]:
-    """Synchronní, jen z katalogu (pro ukládání mixů). Nestažená skladba,
-    jejíž jiná verze už stažená je, se taky vymění (12. 12.: v Denním mixu
-    byla nesehnatelná verze „Fake You Out“, stažená verze ležela vedle;
-    appka se pokoušela o stažení a hrála až po minutách)."""
-    with Session(engine) as session:
-        failed = _failed(session, ids)
-        taken = set(ids)
-        swaps: dict[str, str | None] = {}
-        for rid in failed:
-            recording = session.get(Recording, rid)
-            twin = _twin(session, recording, taken) if recording else None
-            if twin:
-                taken.add(twin)
+def _swaps(session: Session, ids: list[str]) -> dict[str, str | None]:
+    """Výměny pro výběr: selhaná -> jiná verze (nebo vypadne); nestažená,
+    jejíž jiná verze už stažená je -> ta stažená (12. 12.: v Denním mixu
+    byla živá verze „Fake You Out“ z koncertu, kterou nikde nejde sehnat,
+    přiřazená z importu Spotify; studiová stažená ležela vedle a appka se
+    minuty pokoušela o stažení)."""
+    failed = _failed(session, ids)
+    taken = set(ids)
+    swaps: dict[str, str | None] = {}
+    for rid in failed:
+        recording = session.get(Recording, rid)
+        twin = _twin(session, recording, taken) if recording else None
+        if twin:
+            taken.add(twin)
+        swaps[rid] = twin
+    for rid in _not_downloaded(session, [r for r in ids if r not in failed]):
+        recording = session.get(Recording, rid)
+        twin = _twin(session, recording, taken, available_only=True) if recording else None
+        if twin:
+            taken.add(twin)
             swaps[rid] = twin
-        for rid in _not_downloaded(session, [r for r in ids if r not in failed]):
-            recording = session.get(Recording, rid)
-            twin = _twin(session, recording, taken, available_only=True) if recording else None
-            if twin:
-                taken.add(twin)
-                swaps[rid] = twin
+    return swaps
+
+
+def swap_failed(ids: list[str]) -> list[str]:
+    """Synchronní, jen z katalogu (pro ukládání mixů)."""
+    with Session(engine) as session:
+        swaps = _swaps(session, ids)
     return _replace(ids, swaps) if swaps else ids
 
 
@@ -112,8 +135,8 @@ GENERATED_PREFIXES = ("personal:", "home:")
 
 def refresh_failed_items(session: Session, playlist: Any) -> bool:
     """Ve vygenerovaném mixu vymění skladby, jejichž stažení mezitím
-    selhalo, za jinou verzi (nebo je vynechá). Vrací, jestli se něco
-    změnilo. Bez selhaných je to jeden dotaz."""
+    selhalo, za jinou verzi (nebo je vynechá), a nestažené za už staženou
+    verzi téže skladby. Vrací, jestli se něco změnilo."""
     from app.models import PlaylistItem
 
     if not (playlist.source or "").startswith(GENERATED_PREFIXES):
@@ -122,17 +145,9 @@ def refresh_failed_items(session: Session, playlist: Any) -> bool:
         select(PlaylistItem).where(PlaylistItem.playlist_id == playlist.id).order_by(PlaylistItem.position)
     ).all()
     ids = [i.recording_id for i in items]
-    failed = _failed(session, ids)
-    if not failed:
+    swaps = _swaps(session, ids)
+    if not swaps:
         return False
-    taken = set(ids)
-    swaps: dict[str, str | None] = {}
-    for rid in failed:
-        recording = session.get(Recording, rid)
-        twin = _twin(session, recording, taken) if recording else None
-        if twin:
-            taken.add(twin)
-        swaps[rid] = twin
     new_ids = _replace(ids, swaps)
     for item in items:
         session.delete(item)
@@ -140,7 +155,7 @@ def refresh_failed_items(session: Session, playlist: Any) -> bool:
     for position, rid in enumerate(new_ids):
         session.add(PlaylistItem(playlist_id=playlist.id, recording_id=rid, position=position))
     session.commit()
-    logger.info("mix %s: %d nesehnatelných vyměněno/vynecháno při otevření", playlist.id, len(failed))
+    logger.info("mix %s: %d skladeb vyměněno/vynecháno při otevření", playlist.id, len(swaps))
     return True
 
 
