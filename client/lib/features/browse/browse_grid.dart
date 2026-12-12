@@ -37,7 +37,14 @@ class BrowseGrid extends ConsumerWidget {
         ],
       ),
       loading: () => const Padding(padding: EdgeInsets.all(AppSpacing.lg), child: LoadingState()),
-      error: (e, _) => const SizedBox.shrink(),
+      // Dřív se při chybě sekce tiše skryla a zůstala skrytá až do zavření
+      // appky (provider si chybu pamatuje). Teď je vidět a jde načíst znovu.
+      error: (e, _) => ErrorState(
+        message: 'Nálady a žánry se nenačetly',
+        error: e,
+        compact: true,
+        onRetry: () => ref.invalidate(browseCategoriesProvider),
+      ),
     );
   }
 }

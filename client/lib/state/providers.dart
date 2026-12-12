@@ -55,8 +55,18 @@ final homeRepositoryProvider = Provider<HomeRepository>((ref) {
 final browseRepositoryProvider = Provider<BrowseRepository>((ref) => BrowseRepository(ref.watch(apiClientProvider)));
 
 /// Kategorie stránky Procházet -- pevný seznam, stačí jednou za běh appky.
-final browseCategoriesProvider = FutureProvider<List<BrowseCategory>>((ref) {
-  return ref.watch(browseRepositoryProvider).categories();
+/// Krátký výpadek serveru (restart, probuzení telefonu) zkusí ještě dvakrát,
+/// než ukáže chybu -- jinak by Procházet zůstalo prázdné až do zavření appky.
+final browseCategoriesProvider = FutureProvider<List<BrowseCategory>>((ref) async {
+  final repo = ref.watch(browseRepositoryProvider);
+  for (var attempt = 0;; attempt++) {
+    try {
+      return await repo.categories();
+    } catch (_) {
+      if (attempt >= 2) rethrow;
+      await Future<void>.delayed(Duration(seconds: 3 * (attempt + 1)));
+    }
+  }
 });
 
 final browsePageProvider = FutureProvider.autoDispose.family<BrowsePage, String>((ref, id) {
