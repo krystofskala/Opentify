@@ -168,6 +168,62 @@ class MusicBrainzClient:
 
 _client: MusicBrainzClient | None = None
 
+TAGS_TTL_SECONDS = 30 * 24 * 60 * 60  # styly interpreta se mění pomalu
+# Nejvýš 2 dotazy na štítky ve frontě limiteru (max 6 čekajících): stovky
+# interpretů v jednom mixu nesmí ostatním (stránka interpreta, sken
+# knihovny) zaplnit frontu MusicBrainz.
+_tags_gates: dict[int, asyncio.Semaphore] = {}
+
+
+def _norm(name: str) -> str:
+    return " ".join(name.casefold().replace("‐", "-").split())
+
+
+def pick_artist(results: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+    """Interpret se stejným jménem (nebo aliasem); ze shod ten s nejvíc
+    štítky -- stejnojmenné malé kapely štítky skoro nemají."""
+    want = _norm(name)
+    same = [
+        a for a in results
+        if _norm(a.get("name") or "") == want or any(_norm(x.get("name") or "") == want for x in a.get("aliases") or [])
+    ]
+    if not same:
+        return None
+    return max(same, key=lambda a: (sum(t.get("count") or 0 for t in a.get("tags") or []), a.get("score") or 0))
+
+
+def tags_scaled(artist: dict[str, Any]) -> list[tuple[str, int]]:
+    """Štítky MusicBrainz jako Last.fm: (štítek, váha 0-100), nejsilnější
+    100. Záporné hlasy (count <= 0) pryč."""
+    tags = [(t["name"], int(t.get("count") or 0)) for t in artist.get("tags") or [] if t.get("name")]
+    tags = [(n, c) for n, c in tags if c > 0]
+    if not tags:
+        return []
+    top = max(c for _n, c in tags)
+    return [(n, round(100 * c / top)) for n, c in sorted(tags, key=lambda x: -x[1])]
+
+
+async def artist_tags_by_name(name: str) -> list[tuple[str, int]]:
+    """Štítky stylu interpreta podle jména z vyhledávání MusicBrainz (náhrada
+    Last.fm artist.getTopTags, LFM1 12. 12.). Většina interpretů v DB nemá
+    mbid, proto podle jména; výsledek hledání štítky rovnou nese. Měsíc
+    v cache; výpadek MB vyhodí MusicBrainzError (necachuje se)."""
+    if not name.strip():
+        return []
+    client = get_musicbrainz_client()
+    phrase = name.replace('"', " ").strip()
+
+    async def fetch() -> list[list[Any]]:
+        # Semafor pro každou smyčku zvlášť (worker volá asyncio.run opakovaně).
+        gate = _tags_gates.setdefault(id(asyncio.get_running_loop()), asyncio.Semaphore(2))
+        async with gate:
+            data = await client._get("/artist", {"query": f'artist:"{phrase}" OR alias:"{phrase}"', "limit": 8})
+        artist = pick_artist(data.get("artists") or [], name)
+        return [list(t) for t in tags_scaled(artist)] if artist else []
+
+    rows = await cached_json(f"mb:artist-tags:v1:{_norm(name)}", TAGS_TTL_SECONDS, fetch)
+    return [(str(n), int(c)) for n, c in rows]
+
 
 def get_musicbrainz_client() -> MusicBrainzClient:
     global _client

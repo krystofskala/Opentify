@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from typing import Any
 
 import httpx
@@ -44,6 +45,17 @@ class _Transient(Exception):
     """Fronta plná / síť -- výsledek neznámý, ne "nic" (necachovat)."""
 
 
+# Od 1. 12. 2026 pouští Last.fm čtení jen klíčům s Pro (403, error 33; LFM1,
+# Kryštof 12. 12.: Pro nekupovat, náhrada zdarma). Po první takové odpovědi
+# se hodinu nevolá vůbec -- jinak by každý dotaz čekal ve frontě limiteru.
+_PRO_PAUSE_S = 3600
+_pro_blocked_until = 0.0
+
+
+def read_blocked() -> bool:
+    return time.monotonic() < _pro_blocked_until
+
+
 async def _call(params: dict[str, str], *, raise_transient: bool = False) -> dict[str, Any] | None:
     key = api_key()
     if not key:
@@ -58,6 +70,12 @@ async def _call(params: dict[str, str], *, raise_transient: bool = False) -> dic
         return None
     except ValueError:
         return None
+    if isinstance(data, dict) and data.get("error") == 33:
+        global _pro_blocked_until
+        _pro_blocked_until = time.monotonic() + _PRO_PAUSE_S
+        if raise_transient:
+            raise _Transient
+        return None
     if not isinstance(data, dict) or data.get("error"):
         return None
     return data
@@ -69,7 +87,7 @@ def _cache_key(params: dict[str, str]) -> str:
 
 async def get(params: dict[str, str], ttl: int = DAY) -> dict[str, Any] | None:
     """Nepodepsané čtení s cache. Výpadek se necachuje na celé TTL."""
-    if not api_key():
+    if not api_key() or read_blocked():
         return None
     key = _cache_key(params)
 
@@ -194,7 +212,18 @@ async def artist_top_tags(name: str, limit: int = 12) -> list[tuple[str, int]]:
     úzké styly jako "bluegrass" nebo "shoegaze" tak zapadaly pod "indie")."""
     data = await get({"method": "artist.gettoptags", "artist": name, "autocorrect": "1"}, ttl=7 * DAY)
     tags = _as_list(((data or {}).get("toptags") or {}).get("tag"))
-    return [(t["name"], _int(t.get("count")) or 0) for t in tags if t.get("name")][:limit]
+    out = [(t["name"], _int(t.get("count")) or 0) for t in tags if t.get("name")][:limit]
+    if out:
+        return out
+    # Last.fm bez Pro nic nevrátí (LFM1) -> štítky z MusicBrainz, stejný tvar
+    # (váha 0-100), aby styly dostali všichni volající najednou (rádio, mixy,
+    # Objevy, "Pro tebe · styl").
+    from app.catalog.musicbrainz import artist_tags_by_name
+
+    try:
+        return (await artist_tags_by_name(name))[:limit]
+    except Exception:  # noqa: BLE001 -- výpadek MB = bez štítků, jako dřív
+        return []
 
 
 def _track_tags_params(artist: str, title: str) -> dict[str, str]:
