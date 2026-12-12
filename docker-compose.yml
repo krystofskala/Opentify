@@ -186,6 +186,20 @@ services:
   #   MULLVAD_WIREGUARD_ADDRESSES    -- ze stejného JSON pole "Address" (jen IPv4 část).
   # Obojí je stejné napříč všemi Mullvad servery, není potřeba měnit při
   # přepnutí `SERVER_CITIES`.
+  # Rozbor stylu a nálady stažených skladeb (MIX-NOVE v2, analyzer/analyze.py).
+  # Vlastní obraz s Essentia; nízká priorita a strop CPU, aby nerušil
+  # přehrávání. Soubory jen čte, píše do tabulky trackstyle.
+  analyzer:
+    build: ./analyzer
+    environment:
+      ANALYZER_DB: /data/db/vault.db
+    volumes:
+      - vault-db:/data/db
+      - ${MEDIA_DIR:-./media}:/data/media:ro
+    cpus: 2
+    mem_limit: 1500m
+    restart: unless-stopped
+
   gluetun:
     image: qmcgaw/gluetun
     cap_add:

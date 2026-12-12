@@ -339,6 +339,29 @@ class TrackFeatures(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
+class TrackStyle(SQLModel, table=True):
+    """Styl a nálada skladby ze zvuku (MIX-NOVE v2, Kryštof 12. 12.): model
+    Essentia Discogs-EffNet nad vlastním staženým souborem (30 s ze středu).
+    Počítá služba `analyzer` (analyzer/analyze.py), ne API. Deezer ukázky ne --
+    jejich podmínky rozbor zakazují. Váhy modelu jsou CC BY-NC-SA (jen
+    nekomerčně). `styles` = 400 pravděpodobností stylů Discogsu v pořadí
+    `analyzer/models/genre_discogs400-discogs-effnet-1.json`; ostatní 0..1."""
+
+    recording_id: str = Field(primary_key=True, foreign_key="recording.id")
+    version: int = 0
+    styles: list[float] = Field(default_factory=list, sa_column=Column(JSON))
+    happy: float | None = None
+    sad: float | None = None
+    relaxed: float | None = None
+    aggressive: float | None = None
+    acoustic: float | None = None
+    electronic: float | None = None
+    voice: float | None = None  # 1 = zpěv, 0 = instrumentál
+    danceable: float | None = None
+    error: str | None = None
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 class SkipStreak(SQLModel, table=True):
     """Kolikrát po sobě profil skladbu přeskočil (přehrání s odehranými
     pár vteřinami a přechodem na jinou skladbu). Dohrání / poslech řádek smaže.
