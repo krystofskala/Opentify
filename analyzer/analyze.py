@@ -109,6 +109,10 @@ def main() -> None:
             t0 = time.time()
             for rid, path in todo:
                 row: dict = {}
+                # Předem zapsat chybu: když knihovna na souboru spadne celým
+                # procesem (segfault 139, 12. 12.), po restartu se soubor
+                # přeskočí místo nekonečné smyčky. Úspěch řádek přepíše.
+                _save(con, rid, {"error": "rozbor shodil proces"})
                 try:
                     audio = MonoLoader(filename=path, sampleRate=SR, resampleQuality=4)()
                     if len(audio) < 5 * SR:
