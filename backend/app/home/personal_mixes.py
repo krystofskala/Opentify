@@ -53,6 +53,10 @@ except Exception:  # noqa: BLE001 - chybí tzdata -> UTC
     _TZ = timezone.utc
 
 MAX_DAILY_MIXES = 6
+# MIX-NOVE zkouška (Kryštof 12. 12., otázka 4 🅰️): nové Denní mixy ze
+# společného řadiče jen těmto profilům, vedle starých; po týdnu porovnat.
+MIX_NOVE_TRIAL = {"demo-user"}
+MIX_NOVE_NEW_SHARE = 0.5  # otázka 2 🅰️: zhruba půl na půl, nové náhodně
 DAILY_MIX_SIZE = 40
 FAMILIAR_SHARE = 0.75  # 25 % nových (rešerše 7t; Spotify Daily Mix ~25 %)
 MIN_MIX_SIZE = 15
@@ -701,6 +705,9 @@ async def build_daily_mixes() -> int:
     # Mixy z toho, co se poslouchá teď, slábnou s odcházejícími interprety
     # (krátká vrstva proti střední); spící scény a Stálice jsou o minulosti.
     fade = act.fading() if act is not None else {}
+    trial = g.home_user() in MIX_NOVE_TRIAL
+    trial_results: list[tuple[int, list[str], str, list[str], dict[str, str]]] = []
+    trial_used: set[str] = set()
     for index, cluster in _stable_numbers(clusters, _previous_groups()):
         rng = random.Random(f"{g.home_user()}:{day}:{index}")
         cluster_artists = set(cluster.artists)
@@ -746,6 +753,7 @@ async def build_daily_mixes() -> int:
         else:
             rng.shuffle(preferred)
         rng.shuffle(fallback)
+        trial_familiar = preferred + fallback  # MIX-NOVE: celé pořadí přednosti, bez _spread
         familiar_target = round(DAILY_MIX_SIZE * familiar_share)
         familiar = _cap_per_artist(preferred + fallback, taste.artist_of, DAILY_MIX_ARTIST_CAP)[:familiar_target]
         familiar = _spread(familiar, taste.artist_of)
@@ -788,6 +796,7 @@ async def build_daily_mixes() -> int:
         mix_core = energy_flow.near_artists(mix_known, list(mix_known), mix_styles) or mix_known
         off = energy_flow.off_style(new, new_artist, mix_styles, mix_core)
         new = [r for r in new if r not in off]
+        trial_new = list(new)
         per_artist = Counter(taste.artist_of.get(r) for r in familiar)
         capped_new: list[str] = []
         for r in new:
@@ -848,6 +857,13 @@ async def build_daily_mixes() -> int:
             genre = genre_name(genre) if genre else None
             description = f"{', '.join(names)} a další" + (f" · {genre}" if genre else "")
         results.append((index, cluster, tracks, description, featured))
+        if trial:
+            built_trial = await _mix_nove_trial(
+                index, trial_familiar, trial_new, {**new_artist, **taste.artist_of}, trial_used, day, description,
+                origins.get(index, {}), set(from_radio) | set(from_lastfm),
+            )
+            if built_trial is not None:
+                trial_results.append((built_trial[0], built_trial[1], built_trial[2], featured, built_trial[3]))
         logger.info(
             "home: Denní mix (skupina %d) -- %d skladeb (%d známých, %d nových), %s",
             index, len(tracks), len(familiar), len(new), description,
@@ -878,6 +894,8 @@ async def build_daily_mixes() -> int:
         _clear_playlists, g.home_user(), [f"personal:daily-mix:{n}" for n in range(built + 1, MAX_DAILY_MIXES + 1)]
     )
     g._save_snapshot("personal:daily-mixes", {"stamp": day, "count": built})
+    if trial:
+        await _save_mix_nove_trial(taste, trial_results)
     g._save_snapshot("personal:daily-mix-groups", {"groups": groups})
     _mark_used(day, used_today)
     shown_scenes = [scene_of_cluster[id(c)].id for _i, c, _t, _d, _f in results if id(c) in scene_of_cluster]
@@ -1673,3 +1691,61 @@ async def build_popular_playlists() -> int:
         session.add(row)
         session.commit()
     return len(items)
+
+
+async def _mix_nove_trial(
+    index: int,
+    familiar: list[str],
+    new: list[str],
+    artist_of: dict[str, str],
+    used: set[str],
+    day: str,
+    description: str,
+    origins: dict[str, str],
+    new_pool: set[str],
+) -> tuple[int, list[str], str, dict[str, str]] | None:
+    """Zkušební Denní mix ze společného řadiče (MIX-NOVE). Stejné zásoby
+    skladeb jako starý mix, jiné skládání. Když neprojde kontrolou
+    struktury, nevznikne (a jde do logu)."""
+    from app.home import sequencer
+    from app.home.taste_bridge import artist_styles
+
+    familiar = [r for r in familiar if r not in used and r not in new_pool]
+    new = [r for r in new if r not in used]
+    styles = await artist_styles(list({artist_of[r] for r in familiar[:120] + new if artist_of.get(r)}))
+    rng = random.Random(f"{g.home_user()}:{day}:{index}:mix-nove")
+    tracks = sequencer.sequence(
+        familiar, new, artist_of, size=DAILY_MIX_SIZE, new_share=MIX_NOVE_NEW_SHARE, rng=rng, styles=styles
+    )
+    report = sequencer.check(tracks, artist_of, set(new), styles)
+    logger.info(
+        "home: MIX-NOVE zkouška (skupina %d) -- %d skladeb, %d nových, kontrola %s",
+        index, len(tracks), sum(1 for r in tracks if r in set(new)), "ok" if report.ok else "; ".join(report.problems),
+    )
+    if not report.ok or len(tracks) < MIN_MIX_SIZE:
+        return None
+    used.update(tracks)
+    new_set = set(new)
+    return index, tracks, description, {r: origins.get(r) or ("new" if r in new_set else "known") for r in tracks}
+
+
+async def _save_mix_nove_trial(taste: Taste, results: list[tuple[int, list[str], str, list[str], dict[str, str]]]) -> None:
+    results.sort(key=lambda r: r[0])
+    for built, (_idx, tracks, description, featured, origins) in enumerate(results, start=1):
+        g._save_playlist(
+            owner=g.home_user(),
+            source=f"personal:mix-nove:daily-mix:{built}",
+            title=f"Denní mix {built} · nový (zkouška)",
+            description=description,
+            kind=PlaylistKind.PERSONAL_MIX,
+            section="mixes",
+            recording_ids=tracks,
+            cover_urls=_artist_covers(taste, featured) or g._covers_for(tracks),
+            ttl=g.DAILY_TTL,
+            origins=origins,
+        )
+    await asyncio.to_thread(
+        _clear_playlists,
+        g.home_user(),
+        [f"personal:mix-nove:daily-mix:{n}" for n in range(len(results) + 1, MAX_DAILY_MIXES + 1)],
+    )
