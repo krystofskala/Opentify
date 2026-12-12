@@ -196,6 +196,8 @@ services:
     volumes:
       - vault-db:/data/db
       - ${MEDIA_DIR:-./media}:/data/media:ro
+      # Místní knihovna (houbař) -- MediaAsset.storage_path ukazuje i sem.
+      - ${MUSIC_DIR:-./local-music}:/data/local-music:ro
     cpus: 2
     mem_limit: 1500m
     restart: unless-stopped
