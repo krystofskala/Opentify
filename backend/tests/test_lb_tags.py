@@ -31,3 +31,15 @@ def test_lastfm_bez_pro_pouzije_listenbrainz(monkeypatch):
     monkeypatch.setattr(lastfm, "get", empty)
     monkeypatch.setattr(lb_tags, "tag_tracks", lb)
     assert asyncio.run(lastfm.tag_top_tracks("indie folk")) == [{"title": "Ladder Song", "artist": "Bright Eyes"}]
+
+
+def test_podobne_bez_mbid_nic(monkeypatch):
+    from app.catalog import lb_similar
+
+    monkeypatch.setattr(lb_similar, "_db_mbid", lambda a, t: None)
+
+    async def none(a, t):
+        return None
+
+    monkeypatch.setattr(lb_similar, "_mb_mbid", none)
+    assert asyncio.run(lb_similar.similar_tracks("x", "y")) == []

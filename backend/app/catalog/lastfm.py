@@ -275,11 +275,20 @@ async def similar_tracks(artist: str, title: str, limit: int = 30) -> list[dict[
         {"method": "track.getsimilar", "artist": artist, "track": title, "autocorrect": "1", "limit": str(limit)},
         ttl=7 * DAY,
     )
-    return [
+    out = [
         {"title": t.get("name"), "artist": (t.get("artist") or {}).get("name"), "match": float(t.get("match") or 0)}
         for t in _as_list(((data or {}).get("similartracks") or {}).get("track"))
         if t.get("name") and (t.get("artist") or {}).get("name")
     ]
+    if out:
+        return out
+    # Last.fm bez Pro (od 1. 12. 2026) -> ListenBrainz zdarma.
+    try:
+        from app.catalog import lb_similar
+
+        return await lb_similar.similar_tracks(artist, title, limit)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 async def deezer_artist(name: str) -> dict[str, Any] | None:
