@@ -7,7 +7,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:http/http.dart' as http;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 // Flutter má od 3.47 vlastní `RepeatMode` (`RepeatingAnimationBuilder`) --
 // skrytý, ať nekoliduje s naším (viz níže).
 import 'package:flutter/material.dart' hide RepeatMode;
@@ -362,11 +362,13 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
       state = state.copyWith(position: position);
       _maybeReleaseAutoRetry(position);
       _maybeWarmUpNext(position);
+      _maybeQueueNextNative(position);
       _trackScrobble(position);
       if (_player.playing) _maybeSaveSpokenProgress();
       if (_maybeLoopAb(position)) return;
       _maybeAdvanceEarly(position);
     });
+    _player.currentIndexStream.listen(_onNativeIndex);
     _player.durationStream.listen((duration) {
       if (_priming || _radioActive) return; // délku v rádiu dává časová osa
       state = state.copyWith(duration: duration);
@@ -2531,6 +2533,150 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
     unawaited(_prefetchFile(next.recordingId));
   }
 
+  // --- Další skladba dopředu v přehrávači iPhonu ------------------------------
+  //
+  // Kryštof 13. 12.: na pozadí appka po skladbě často přestala hrát, dokud
+  // ji neotevřel. Záznamy appky (playback-stall 12. a 13. 12.): další skladba
+  // byla celá v telefonu, načetla se až po `completed`, iPhone ji na pozadí
+  // nerozjel (buffering na 0:00 s celým souborem) a appku za pár vteřin
+  // uspal -- hlídač startu (Dart) pak už neběžel. Proto se hotový soubor
+  // další skladby přidá do přehrávače DOPŘEDU jako druhá položka seznamu:
+  // na konci skladby přepne AVQueuePlayer sám, bez Dartu, a appka jen
+  // dorovná stav (`_onNativeIndex` -> `_adoptNativeNext`). Jen iPhone, hudba,
+  // ne rádio, vysílání ani opakování jedné; jinak přechod postaru.
+  ConcatenatingAudioSource? _nativeList;
+  String? _nativeNextId;
+  bool _nativeQueueing = false;
+  final Map<String, String> _offlineUrls = {};
+
+  bool get _nativeQueueSupported => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// Která skladba má po aktuální přijít jako druhá položka seznamu (null = žádná).
+  String? _nativeWanted() {
+    if (state.repeatMode == RepeatMode.one || _followingBroadcast || _transitionPlanned || broadcastStartPlanner != null) {
+      return null;
+    }
+    final current = state.nowPlaying?.recordingId;
+    if (current == null || isSpokenId(current)) return null;
+    final ids = upcomingRecordingIds(state, 1);
+    if (ids.isEmpty || isSpokenId(ids.first)) return null;
+    return ids.first;
+  }
+
+  void _maybeQueueNextNative(Duration position) {
+    final list = _nativeList;
+    if (list == null || _nativeQueueing || _readyGen != _sourceGen || !identical(_player.audioSource, list)) return;
+    final want = _nativeWanted();
+    if (_nativeNextId != null && _nativeNextId != want) {
+      // Fronta se mezitím změnila (přeskládání, zamíchání, opakování jedné).
+      _nativeNextId = null;
+      if (list.length > 1) {
+        _nativeQueueing = true;
+        unawaited(list
+            .removeRange(1, list.length)
+            .catchError((Object e) => debugPrint('AudioPlayerController: odebrat další z přehrávače: $e'))
+            .whenComplete(() => _nativeQueueing = false));
+      }
+      return;
+    }
+    if (want == null || _nativeNextId == want || list.length > 1) return;
+    // Těsně před koncem už nepřidávat (závod s koncem skladby) -- přejde postaru.
+    final duration = state.duration;
+    if (duration == null || duration - position < const Duration(seconds: 3)) return;
+    var url = _prefetched[want];
+    final offline = _ref.read(offlineControllerProvider.notifier);
+    if (offline.has(want)) {
+      url = _offlineUrls[want];
+      if (url == null) {
+        _nativeQueueing = true;
+        unawaited(offline
+            .localUrl(want)
+            .then<void>((u) {
+              if (u != null) _offlineUrls[want] = u;
+            }, onError: (Object _) {})
+            .whenComplete(() => _nativeQueueing = false));
+        return;
+      }
+    }
+    if (url == null) return;
+    _nativeQueueing = true;
+    unawaited(list.add(AudioSource.uri(Uri.parse(url))).then<void>((_) {
+      if (identical(_nativeList, list)) _nativeNextId = want;
+    }, onError: (Object e) {
+      debugPrint('AudioPlayerController: další skladbu do přehrávače nešlo přidat: $e');
+    }).whenComplete(() => _nativeQueueing = false));
+  }
+
+  /// Přehrávač iPhonu sám přešel na další položku seznamu.
+  void _onNativeIndex(int? index) {
+    final list = _nativeList;
+    if (index == null || index < 1 || list == null || !identical(_player.audioSource, list)) return;
+    final id = _nativeNextId;
+    _nativeNextId = null;
+    final nextIndex = state.nextIndex;
+    if (id != null && nextIndex != null && nextIndex < state.queue.length && state.queue[nextIndex].recordingId == id) {
+      _adoptNativeNext(nextIndex);
+      // Dohraná položka pryč -- seznam drží jen hrající (a pak další).
+      unawaited(list.removeRange(0, index).catchError((Object e) {
+        debugPrint('AudioPlayerController: odebrat dohranou z přehrávače: $e');
+      }));
+    } else if (nextIndex != null) {
+      // Nečekaná položka (fronta se změnila těsně před koncem) -- postaru.
+      _switchKind = 'auto';
+      unawaited(_playAtIndex(nextIndex));
+    }
+  }
+
+  /// Stav appky po přechodu, který udělal přehrávač sám: totéž co
+  /// `_playAtIndex` + `_startStream`, jen bez načítání zdroje (už hraje).
+  void _adoptNativeNext(int index) {
+    _cancelPlan();
+    final info = state.queue[index];
+    _tappedTrack = false;
+    _restoredIdle = false;
+    _stopStartWatch();
+    _switchKind = 'auto';
+    _markSwitch('n'); // před novou generací: start se pak změří (`_maybeRecordStart`)
+    final gen = ++_sourceGen;
+    _readyGen = gen;
+    _currentLocal = true;
+    _currentProgressive = false;
+    _awaitingProvisioning = false;
+    _warmedUpAfter = null;
+    _seekTarget = null;
+    _resumeAt = null;
+    _resumeFor = null;
+    _reprovisioned = null;
+    _readyMs = 0;
+    state = AudioPlayerState(
+      nowPlaying: info,
+      isPlaying: _player.playing,
+      isBuffering: false,
+      position: _player.position,
+      duration: _player.duration,
+      accentColor: _accentColorCache[info.recordingId] ?? state.accentColor,
+      queue: state.queue,
+      queueIndex: index,
+      queueSourceLabel: state.queueSourceLabel,
+      shuffleEnabled: state.shuffleEnabled,
+      shuffleOrder: state.shuffleOrder,
+      repeatMode: state.repeatMode,
+      speed: state.speed,
+      volume: state.volume,
+      recentlyPlayed: state.recentlyPlayed,
+      normalizationEnabled: state.normalizationEnabled,
+      sleepTimerEndAt: state.sleepTimerEndAt,
+    );
+    _applySpeedFor(info);
+    unawaited(_resolveArtworkAndAccent(info));
+    final provisioning = _ref.read(provisioningControllerProvider.notifier);
+    _trackGainFactor = _factorForGainDb(provisioning.loudnessGainFor(info.recordingId));
+    _applyVolume();
+    _announceStart(info, paused: false, resumedAt: null);
+    if (provisioning.loudnessGainFor(info.recordingId) == null) unawaited(_loadGainFor(info.recordingId));
+    _provisionAhead();
+  }
+
   /// Nativní appka: další skladba stažená do telefonu (`PrefetchCache`) --
   /// id -> URL souboru. `_playCurrent` ji pak pustí bez sítě.
   final Map<String, String> _prefetched = {};
@@ -3172,7 +3318,18 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
         watchLoad();
       }
       final loadStartedMono = monoNowMs();
-      final durationFuture = _player.setUrl(streamUrl, initialPosition: resumeAt);
+      // iPhone, hudba z hotového souboru: zdroj jako seznam, ať do něj jde
+      // dopředu přidat další skladbu (`_maybeQueueNextNative`).
+      _nativeNextId = null;
+      final Future<Duration?> durationFuture;
+      if (_nativeQueueSupported && !_radioActive && !isProgressive && !isSpokenId(info.recordingId)) {
+        final list = ConcatenatingAudioSource(children: [AudioSource.uri(Uri.parse(streamUrl))]);
+        _nativeList = list;
+        durationFuture = _player.setAudioSource(list, initialIndex: 0, initialPosition: resumeAt);
+      } else {
+        _nativeList = null;
+        durationFuture = _player.setUrl(streamUrl, initialPosition: resumeAt);
+      }
       if (!startPaused) {
         unawaited(_player.play().catchError((Object e) {
           if (gen != _sourceGen) return;
