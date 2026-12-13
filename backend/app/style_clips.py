@@ -220,7 +220,7 @@ async def tick(r, consumer: str) -> int:
     připravených úryvků."""
     import asyncio
 
-    if not await r.set("maintenance:style-clips", consumer, nx=True, ex=300):
+    if not await r.set("maintenance:style-clips", consumer, nx=True, ex=120):
         return 0
     try:
         if await asyncio.to_thread(_waiting) >= MAX_WAITING:
