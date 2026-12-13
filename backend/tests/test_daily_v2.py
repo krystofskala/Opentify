@@ -20,3 +20,19 @@ def test_artist_weights_like_first_version_and_respect_less():
     assert round(w["b"], 3) == 7.0  # 5 poslechů + čerstvost 2
     assert "c" not in w  # vynulovaný „míň“
     assert "d" not in w  # nic o něm nevíme
+
+
+def test_style_gate_vyradi_jen_jasne_mimo():
+    from app.home.daily_v2 import style_gate
+
+    styles = {
+        "core1": {"folk": 100, "indie folk": 80},
+        "core2": {"folk": 100, "singer-songwriter": 60},
+        "sia": {"pop": 100, "electropop": 70},
+        "jeden": {"punk rock": 100},
+        "blizko": {"folk": 100, "indie rock": 50},
+    }
+    artist_of = {"r1": "sia", "r2": "jeden", "r3": "blizko", "r4": "neznamy"}
+    off = style_gate(["r1", "r2", "r3", "r4"], artist_of, styles, ["core1", "core2"])
+    assert off == {"r1"}
+    assert style_gate(["r1"], artist_of, {}, ["core1"]) == set()

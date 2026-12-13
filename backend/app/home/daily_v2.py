@@ -152,6 +152,34 @@ async def clusters_v1(taste: pm.Taste, weights: Counter) -> list[pm.Cluster]:
     return clusters
 
 
+# Stylová brána (Kryštof 12. 12.: skladby musí sedět žánrem). Štítky
+# z MusicBrainz jsou řídké, při 0.8 by vypadli i sedící (pop-punk s jediným
+# štítkem); měřeno na 6 mixech 13. 12.: 0.95 proti středu celé skupiny
+# a aspoň 2 štítky vyřadí ~1 na mix (Alicia Keys z alt-rocku, Sia z folku).
+GATE_MAX = 0.95
+GATE_MIN_TAGS = 2
+
+
+def style_gate(
+    new: list[str], artist_of: dict[str, str], styles: dict[str, dict[str, float]], ref_artists: list[str]
+) -> set[str]:
+    """Nové skladby, jejichž interpret stylem do skupiny jasně nepatří."""
+    from app.home import energy_flow
+
+    centre = energy_flow.style_centre(ref_artists, styles)
+    if not centre:
+        return set()
+    out = set()
+    for r in new:
+        tags = styles.get(artist_of.get(r, "")) or {}
+        if sum(1 for v in tags.values() if v > 0) < GATE_MIN_TAGS:
+            continue
+        d = energy_flow.style_distance(tags, centre)
+        if d is not None and d >= GATE_MAX:
+            out.add(r)
+    return out
+
+
 async def build(user_id: str, day: str) -> int:
     """Postaví zkušební Denní mixy v2 pro `user_id` (volá build_daily_mixes
     po starých mixech; chyba tady staré mixy neohrozí)."""
@@ -184,7 +212,13 @@ async def build(user_id: str, day: str) -> int:
         new = await asyncio.to_thread(novelty.filter_new, user_id, new, taste.activation)
         new_artist = await asyncio.to_thread(pm._artists_of, new)
         artist_of = {**new_artist, **taste.artist_of}
-        styles = await artist_styles(list({artist_of[r] for r in familiar[:150] + new if artist_of.get(r)}))
+        styles = await artist_styles(
+            list({artist_of[r] for r in familiar[:150] + new if artist_of.get(r)} | set(cluster.artists))
+        )
+        off = style_gate(new, artist_of, styles, cluster.artists)
+        if off:
+            new = [r for r in new if r not in off]
+            logger.info("home: Denní mix v2 (skupina %d) -- stylem mimo vyřazeno %d nových", index, len(off))
         size = n_familiar + min(new_target, len(new))
         tracks = sequencer.sequence(
             familiar, new, artist_of, size=size, new_share=1 - FAMILIAR_SHARE, rng=rng, styles=styles
