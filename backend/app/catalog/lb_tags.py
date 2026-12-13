@@ -59,7 +59,11 @@ async def tag_tracks(tag: str, limit: int = 50) -> list[dict[str, str]]:
             ids = [r["recording_mbid"] for r in recs or [] if r.get("recording_mbid")]
             if not ids:
                 return []
-            meta = await _get("/1/metadata/recording/", {"recording_mbids": ",".join(ids), "inc": "artist"})
+            # Po 25: 100 id v adrese LB odmítl (502, 13. 12.).
+            meta: dict[str, Any] = {}
+            for i in range(0, len(ids), 25):
+                part = await _get("/1/metadata/recording/", {"recording_mbids": ",".join(ids[i : i + 25]), "inc": "artist"})
+                meta.update(part or {})
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("ListenBrainz štítek %r: %s", tag, exc)
             return []
