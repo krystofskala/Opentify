@@ -222,6 +222,11 @@ def _ingest_tracks(tracks: list[dict[str, Any]]) -> list[str]:
             if recording is not None and recording.id not in ids:
                 ids.append(recording.id)
         session.commit()
+    # Kandidáti do fronty rozboru nálady (MOOD1): při příštím výběru už
+    # budou mít čísla, ať se nakonec vyberou, nebo ne.
+    from app import style_clips
+
+    style_clips.enqueue(ids)
     return ids
 
 

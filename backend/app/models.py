@@ -343,7 +343,7 @@ class TrackStyle(SQLModel, table=True):
     """Styl a nálada skladby ze zvuku (MIX-NOVE v2, Kryštof 12. 12.): model
     Essentia Discogs-EffNet nad vlastním staženým souborem (30 s ze středu).
     Počítá služba `analyzer` (analyzer/analyze.py), ne API. Deezer ukázky ne --
-    jejich podmínky rozbor zakazují. Váhy modelu jsou CC BY-NC-SA (jen
+    jejich podmínky rozbor zakazují; nestažené skladby z úryvku YouTube (`source`). Váhy modelu jsou CC BY-NC-SA (jen
     nekomerčně). `styles` = 400 pravděpodobností stylů Discogsu v pořadí
     `analyzer/models/genre_discogs400-discogs-effnet-1.json`; ostatní 0..1."""
 
@@ -359,6 +359,9 @@ class TrackStyle(SQLModel, table=True):
     voice: float | None = None  # 1 = zpěv, 0 = instrumentál
     danceable: float | None = None
     error: str | None = None
+    # "file" = celý stažený soubor, "yt" = úryvek z YouTube pro nestaženou
+    # skladbu (app/style_clips.py, MOOD1 13. 12.); soubor má přednost.
+    source: str | None = None
     updated_at: datetime = Field(default_factory=utcnow)
 
 

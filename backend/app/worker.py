@@ -1290,6 +1290,13 @@ async def _mood_tags_tick(r) -> None:
         await mood_tracks.warm()
 
 
+async def _style_clips_tick(r) -> None:
+    # Úryvky z YouTube pro rozbor nálady nestažených skladeb (MOOD1).
+    from app import style_clips
+
+    await style_clips.tick(r, CONSUMER_NAME)
+
+
 async def _vpn_port_tick(r) -> None:
     # Port z ProtonVPN do slskd (app/vpn_ports.py) -- jednou za minutu.
     if await r.set("maintenance:vpn-port", CONSUMER_NAME, nx=True, ex=60):
@@ -1337,6 +1344,7 @@ async def main() -> None:
             _housekeep("slskd-janitor", "úklid meziskladu slskd selhal", lambda: _janitor(r))
             _housekeep("file-tags", "tagy / sdílená složka selhaly", lambda: _tags_and_share(r))
             _housekeep("db-backup", "záloha databáze selhala", lambda: _db_backup(r))
+            _housekeep("style-clips", "úryvky pro rozbor nálady selhaly", lambda: _style_clips_tick(r))
             _housekeep("upgrades", "zpracování upgradů selhalo", lambda: _process_due_upgrades(r))
             _housekeep("spoken", "stahování audioknih selhalo", lambda: _spoken_tick(r))
             # Řady knih (Wikidata) zvlášť -- stahování knih na ně nečeká.
