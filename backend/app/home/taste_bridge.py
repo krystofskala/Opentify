@@ -22,12 +22,15 @@ stylu už posloucháš (folkař s Eminemem dostal Dr. Dre a 50 Cent).
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import random
 import re
 
 from app.catalog import lastfm
 from app.catalog.artwork import _normalize
+
+logger = logging.getLogger(__name__)
 
 # Do profilu vkusu jen styly (tags.is_style) a jazyk/země posluchače.
 PROFILE_EXTRA = {"czech", "slovak"}
@@ -137,7 +140,22 @@ async def profile(weighted: list[tuple[str, float]], exclude: set[str], top: int
     return {k: v / total for k, v in out.items()}
 
 
-async def bridge(
+BRIDGE_BUDGET_S = 60.0
+
+
+async def bridge(*args, **kwargs) -> list[dict[str, str]]:
+    """`_bridge` s časovým limitem: štítky z MusicBrainz jdou 1 dotaz/s a se
+    studenou cache (po výpadku MetaBrainz 13. 12.) trval most přes 15 minut.
+    Po limitu mix vznikne bez mostu; co se stihlo, zůstává v cache (30 dní)
+    a příště je most rychlý."""
+    try:
+        return await asyncio.wait_for(_bridge(*args, **kwargs), BRIDGE_BUDGET_S)
+    except asyncio.TimeoutError:
+        logger.warning("most vkusu nestihl %.0f s (studená cache štítků), mix bez něj", BRIDGE_BUDGET_S)
+        return []
+
+
+async def _bridge(
     styles: list[str],
     weighted: list[tuple[str, float]],
     skip_names: set[str],
