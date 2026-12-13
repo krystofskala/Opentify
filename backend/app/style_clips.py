@@ -48,10 +48,18 @@ BACKFILL_WHEN_BELOW = 100
 BACKFILL_BATCH = 300
 
 
-def _redis():
-    from app.redis_bus import get_redis
+_sync_client = None
 
-    return get_redis()
+
+def _redis():
+    """Synchronní klient -- fronta se plní z `_ingest_tracks` ve vlákně, kde
+    `redis_bus.get_redis()` (vázaný na běžící smyčku) nefunguje."""
+    global _sync_client
+    if _sync_client is None:
+        import redis
+
+        _sync_client = redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"), socket_timeout=2, socket_connect_timeout=2)
+    return _sync_client
 
 
 def enqueue(recording_ids: list[str]) -> None:
@@ -66,8 +74,8 @@ def enqueue(recording_ids: list[str]) -> None:
         r.zadd(QUEUE, {rid: now for rid in ids}, nx=True)
         if r.zcard(QUEUE) > QUEUE_MAX:
             r.zremrangebyrank(QUEUE, QUEUE_MAX, -1)
-    except Exception:  # noqa: BLE001
-        logger.debug("fronta rozboru nedostupná", exc_info=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fronta rozboru nedostupná: %s", exc)
 
 
 def _miss_key(recording_id: str) -> str:
