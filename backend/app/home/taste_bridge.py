@@ -107,7 +107,12 @@ async def _tags_of(name: str, sem: asyncio.Semaphore) -> list[tuple[str, int]]:
 async def _listeners(name: str, sem: asyncio.Semaphore) -> int:
     async with sem:
         try:
-            return int(((await lastfm.artist_info(name)) or {}).get("listeners") or 0)
+            listeners = int(((await lastfm.artist_info(name)) or {}).get("listeners") or 0)
+            if listeners:
+                return listeners
+            # Last.fm bez Pro (od 1. 12. 2026) -> fanoušci na Deezeru (stejný
+            # řád: menší kapela desítky tisíc, Bon Iver miliony).
+            return int(((await lastfm.deezer_artist(name)) or {}).get("nb_fan") or 0)
         except Exception:  # noqa: BLE001
             return 0
 

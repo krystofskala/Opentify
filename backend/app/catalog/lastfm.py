@@ -282,15 +282,45 @@ async def similar_tracks(artist: str, title: str, limit: int = 30) -> list[dict[
     ]
 
 
+async def deezer_artist(name: str) -> dict[str, Any] | None:
+    """Interpret na Deezeru se stejným jménem (náhrada Last.fm bez Pro)."""
+    from app.catalog.deezer import get_deezer_client
+    from app.catalog.musicbrainz import _norm
+
+    try:
+        found = await get_deezer_client().search_artist(name, 5)
+    except Exception:  # noqa: BLE001
+        return None
+    want = _norm(name)
+    return next((a for a in found if _norm(a.get("name") or "") == want), None)
+
+
 async def artist_top_tracks(name: str, limit: int = 60) -> list[dict[str, Any]]:
-    """Nejposlouchanější skladby interpreta na Last.fm (pořadí = popularita)."""
+    """Nejposlouchanější skladby interpreta na Last.fm (pořadí = popularita);
+    bez Pro (od 1. 12. 2026) z Deezeru."""
     data = await get(
         {"method": "artist.gettoptracks", "artist": name, "autocorrect": "1", "limit": str(limit)}, ttl=DAY
     )
-    return [
+    out = [
         {"title": t.get("name"), "artist": (t.get("artist") or {}).get("name") or name, "playcount": _int(t.get("playcount"))}
         for t in _as_list(((data or {}).get("toptracks") or {}).get("track"))
         if t.get("name")
+    ]
+    if out:
+        return out
+    artist = await deezer_artist(name)
+    if artist is None or not artist.get("id"):
+        return []
+    from app.catalog.deezer import get_deezer_client
+
+    try:
+        top = await get_deezer_client().artist_top(str(artist["id"]), min(limit, 100)) or []
+    except Exception:  # noqa: BLE001
+        return []
+    return [
+        {"title": t.get("title"), "artist": (t.get("artist") or {}).get("name") or name, "playcount": None}
+        for t in top
+        if t.get("title")
     ]
 
 
