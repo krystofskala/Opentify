@@ -113,16 +113,22 @@ def _words(text: str) -> str:
 
 def pick_video(entries: list[dict], artist: str, title: str, duration_ms: int | None) -> dict | None:
     """Video stejné skladby: název obsahuje název skladby, interpret v názvu
-    videa nebo kanálu, délka do 15 s (bez délky nebereme -- 13. 12. dvě
-    z 12 hledání trefila jiné video, jedno dvouhodinové)."""
-    want_title, want_artist = _words(title), _words(artist)
-    if not want_title or not duration_ms:
+    videa nebo kanálu, délka do 15 s (13. 12. dvě z 12 hledání trefila jiné
+    video, jedno dvouhodinové). Bez známé délky (7 z 12 nenalezených) jen
+    video 1-10 min."""
+    # " - Remastered 2009", " - Radio Edit", " - Live At ..." na YouTube
+    # v názvu nebývá (13. 12.: 5 z 12 nenalezených).
+    want_title, want_artist = _words(title.split(" - ")[0]), _words(artist)
+    if not want_title or not want_artist:
         return None
     for e in entries:
         if not e or not e.get("duration"):
             continue
-        if abs(float(e["duration"]) - duration_ms / 1000) > DURATION_TOLERANCE_S:
+        dur = float(e["duration"])
+        if duration_ms and abs(dur - duration_ms / 1000) > DURATION_TOLERANCE_S:
             continue
+        if not duration_ms and not (60 <= dur <= 600):
+            continue  # délku neznáme: aspoň ne mix, záznam koncertu ani útržek
         name = _words(e.get("title") or "")
         channel = _words(e.get("channel") or e.get("uploader") or "")
         if want_title not in name:

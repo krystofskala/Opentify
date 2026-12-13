@@ -22,8 +22,14 @@ def test_jina_delka_nebo_jiny_interpret_ne():
     assert sc.pick_video([_e("Only Love", 232, "Cover Band")], "Ben Howard", "Only Love", 232_000) is None
 
 
-def test_bez_delky_nebere_nic():
-    assert sc.pick_video([_e("Ben Howard - Only Love", 232)], "Ben Howard", "Only Love", None) is None
+def test_bez_delky_jen_rozumne_dlouhe_video():
+    assert sc.pick_video([_e("Ben Howard - Only Love", 232)], "Ben Howard", "Only Love", None)
+    assert sc.pick_video([_e("Ben Howard - Only Love (full concert)", 5400)], "Ben Howard", "Only Love", None) is None
+
+
+def test_dovetek_za_pomlckou_se_ignoruje():
+    e = [_e("The Beatles - Rocky Raccoon", 213)]
+    assert sc.pick_video(e, "The Beatles", "Rocky Raccoon - Remastered 2009", 213_000)
 
 
 def test_fronta_bez_redisu_nevyhodi(monkeypatch):
