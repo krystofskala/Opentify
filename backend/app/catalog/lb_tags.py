@@ -47,7 +47,7 @@ async def _get(path: str, params: dict[str, Any]) -> Any:
 
 
 async def tag_tracks(tag: str, limit: int = 50) -> list[dict[str, str]]:
-    """Známé skladby žánru: [{"title", "artist"}], pořadí jak je LB vrátí."""
+    """Známé skladby žánru: [{"title", "artist", "album"}], pořadí jak je LB vrátí."""
     tag = tag.strip().lower()
     if not tag:
         return []
@@ -62,7 +62,7 @@ async def tag_tracks(tag: str, limit: int = 50) -> list[dict[str, str]]:
             # Po 25: 100 id v adrese LB odmítl (502, 13. 12.).
             meta: dict[str, Any] = {}
             for i in range(0, len(ids), 25):
-                part = await _get("/1/metadata/recording/", {"recording_mbids": ",".join(ids[i : i + 25]), "inc": "artist"})
+                part = await _get("/1/metadata/recording/", {"recording_mbids": ",".join(ids[i : i + 25]), "inc": "artist release"})
                 meta.update(part or {})
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("ListenBrainz štítek %r: %s", tag, exc)
@@ -73,10 +73,11 @@ async def tag_tracks(tag: str, limit: int = 50) -> list[dict[str, str]]:
             title = (m.get("recording") or {}).get("name")
             artist = (m.get("artist") or {}).get("name")
             if title and artist:
-                out.append({"title": title, "artist": artist})
+                album = (m.get("release") or {}).get("name") or ""
+                out.append({"title": title, "artist": artist, "album": album})
         return out
 
-    tracks = await cached_json(f"lb:tag-tracks:v1:{tag}:{count}", TTL, fetch, is_empty=lambda v: not v)
+    tracks = await cached_json(f"lb:tag-tracks:v2:{tag}:{count}", TTL, fetch, is_empty=lambda v: not v)
     return list(tracks or [])[:limit]
 
 
@@ -86,3 +87,13 @@ async def tag_artists(tag: str, limit: int = 30) -> list[str]:
     counts = Counter(t["artist"] for t in tracks)
     order = {a: i for i, a in reversed(list(enumerate(t["artist"] for t in tracks)))}
     return sorted(counts, key=lambda a: (-counts[a], order[a]))[:limit]
+
+
+async def tag_albums(tag: str, limit: int = 30) -> list[dict[str, str]]:
+    """Alba žánru [{"title", "artist"}] podle počtu jejich známých skladeb se štítkem."""
+    tracks = await tag_tracks(tag, 100)
+    keys = [(t.get("album") or "", t["artist"]) for t in tracks if t.get("album")]
+    counts = Counter(keys)
+    first = {k: i for i, k in reversed(list(enumerate(keys)))}
+    ordered = sorted(counts, key=lambda k: (-counts[k], first[k]))
+    return [{"title": album, "artist": artist} for album, artist in ordered[:limit]]

@@ -396,11 +396,19 @@ async def tag_top_artists(tag: str, limit: int = 30) -> list[str]:
 
 async def tag_top_albums(tag: str, limit: int = 30) -> list[dict[str, str]]:
     data = await get({"method": "tag.gettopalbums", "tag": tag, "limit": str(limit)}, ttl=DAY)
-    return [
+    out = [
         {"title": a["name"], "artist": (a.get("artist") or {}).get("name") or ""}
         for a in _as_list(((data or {}).get("albums") or {}).get("album"))
         if a.get("name") and (a.get("artist") or {}).get("name")
     ]
+    if out:
+        return out
+    try:
+        from app.catalog import lb_tags
+
+        return await lb_tags.tag_albums(tag, limit)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 async def tag_summary(tag: str) -> str | None:

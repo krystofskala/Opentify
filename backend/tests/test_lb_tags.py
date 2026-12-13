@@ -43,3 +43,19 @@ def test_podobne_bez_mbid_nic(monkeypatch):
 
     monkeypatch.setattr(lb_similar, "_mb_mbid", none)
     assert asyncio.run(lb_similar.similar_tracks("x", "y")) == []
+
+
+def test_alba_zanru(monkeypatch):
+    async def fake(tag, limit=50):
+        return [
+            {"title": "a", "artist": "Bon Iver", "album": "For Emma"},
+            {"title": "b", "artist": "Fleet Foxes", "album": "Helplessness Blues"},
+            {"title": "c", "artist": "Bon Iver", "album": "For Emma"},
+            {"title": "d", "artist": "X", "album": ""},
+        ]
+
+    monkeypatch.setattr(lb_tags, "tag_tracks", fake)
+    assert asyncio.run(lb_tags.tag_albums("indie folk", 5)) == [
+        {"title": "For Emma", "artist": "Bon Iver"},
+        {"title": "Helplessness Blues", "artist": "Fleet Foxes"},
+    ]
