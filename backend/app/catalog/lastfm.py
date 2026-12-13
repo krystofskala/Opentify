@@ -263,9 +263,28 @@ async def similar_artists(name: str, limit: int = 20) -> list[dict[str, Any]]:
     data = await get(
         {"method": "artist.getsimilar", "artist": name, "autocorrect": "1", "limit": str(limit)}, ttl=7 * DAY
     )
-    return [
+    out = [
         {"name": a.get("name"), "mbid": a.get("mbid") or None, "match": float(a.get("match") or 0)}
         for a in _as_list(((data or {}).get("similarartists") or {}).get("artist"))
+        if a.get("name")
+    ]
+    if out:
+        return out
+    # Last.fm bez Pro (od 1. 12. 2026) -> příbuzní interpreti z Deezeru; shoda
+    # podle pořadí (první 1.0, pak klesá), ať platí meze volajících.
+    artist = await deezer_artist(name)
+    if artist is None or not artist.get("id"):
+        return []
+    from app.catalog.deezer import get_deezer_client
+
+    try:
+        related = await get_deezer_client().artist_related(str(artist["id"]), min(limit, 50)) or []
+    except Exception:  # noqa: BLE001
+        return []
+    n = max(1, len(related))
+    return [
+        {"name": a.get("name"), "mbid": None, "match": round(1.0 - 0.9 * i / n, 3)}
+        for i, a in enumerate(related)
         if a.get("name")
     ]
 
