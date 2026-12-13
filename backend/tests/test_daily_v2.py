@@ -36,3 +36,44 @@ def test_style_gate_vyradi_jen_jasne_mimo():
     off = style_gate(["r1", "r2", "r3", "r4"], artist_of, styles, ["core1", "core2"])
     assert off == {"r1"}
     assert style_gate(["r1"], artist_of, {}, ["core1"]) == set()
+
+
+def test_day_order_meni_poradi_ale_silni_vpredu():
+    import random
+
+    w = Counter({f"a{i}": 1000.0 / (i + 1) for i in range(90)})
+    d1 = daily_v2.day_order(w, random.Random("den1"))
+    d2 = daily_v2.day_order(w, random.Random("den2"))
+    assert d1 != d2
+    assert set(d1) == set(w)
+    # nejsilnější jsou v obou dnech vpředu
+    assert d1[:8] == d2[:8] == [f"a{i}" for i in range(8)]
+    # ze středu se do prvních 60 dostanou různí
+    assert set(d1[:60]) != set(d2[:60])
+
+
+def test_day_order_pamet_odsune_nedavne():
+    import random
+
+    from app.home.personal_mixes import MixMemory
+
+    w = Counter({"a": 100.0, "b": 100.0})
+    mem = MixMemory(artist_exp=Counter({"a": 5.0}))
+    firsts = Counter(daily_v2.day_order(w, random.Random(i), mem, fixed=0)[0] for i in range(200))
+    assert firsts["b"] > firsts["a"] * 2
+
+
+def test_temata_se_stridaji_po_dnech():
+    days = ["2026-12-14", "2026-12-15", "2026-12-16"]
+    combos = [tuple(daily_v2.themes_for(d)) for d in days]
+    assert len(set(combos)) == 3
+    for c in combos:
+        assert len(set(c)) == 2 and set(c) <= set(daily_v2.THEMES)
+    moods = {daily_v2.mood_for(f"2026-12-{d:02d}", "u") for d in range(1, 7)}
+    assert moods == set(daily_v2.MOODS)
+
+
+def test_pametovy_klic_nepleti_stare_mixy():
+    # mix_log.recent(user) hledá "mixlog:{user}:%" -- klíč v2 do toho nesmí spadnout
+    k = daily_v2.memory_key("demo-user")
+    assert not f"mixlog:{k}:2026-12-14".startswith("mixlog:demo-user:")
