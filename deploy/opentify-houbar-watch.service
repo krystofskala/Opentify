@@ -1,0 +1,6 @@
+[Unit]
+Description=Opentify: hlídač disku houbař (push při výpadku)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/opentify/deploy/houbar_watch.py check
