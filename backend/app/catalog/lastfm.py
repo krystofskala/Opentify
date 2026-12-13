@@ -307,16 +307,33 @@ async def top_albums(name: str, limit: int = 30) -> list[dict[str, Any]]:
 
 async def tag_top_tracks(tag: str, limit: int = 50) -> list[dict[str, Any]]:
     data = await get({"method": "tag.gettoptracks", "tag": tag, "limit": str(limit)}, ttl=DAY)
-    return [
+    out = [
         {"title": t.get("name"), "artist": (t.get("artist") or {}).get("name")}
         for t in _as_list(((data or {}).get("tracks") or {}).get("track"))
         if t.get("name") and (t.get("artist") or {}).get("name")
     ]
+    if out:
+        return out
+    # Last.fm bez Pro nic nevrátí (od 1. 12. 2026) -> ListenBrainz zdarma.
+    try:
+        from app.catalog import lb_tags
+
+        return await lb_tags.tag_tracks(tag, limit)
+    except Exception:  # noqa: BLE001 -- doplněk, výpadek nesmí shodit volajícího
+        return []
 
 
 async def tag_top_artists(tag: str, limit: int = 30) -> list[str]:
     data = await get({"method": "tag.gettopartists", "tag": tag, "limit": str(limit)}, ttl=DAY)
-    return [a["name"] for a in _as_list(((data or {}).get("topartists") or {}).get("artist")) if a.get("name")]
+    out = [a["name"] for a in _as_list(((data or {}).get("topartists") or {}).get("artist")) if a.get("name")]
+    if out:
+        return out
+    try:
+        from app.catalog import lb_tags
+
+        return await lb_tags.tag_artists(tag, limit)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 async def tag_top_albums(tag: str, limit: int = 30) -> list[dict[str, str]]:
