@@ -186,7 +186,7 @@ async def artist_info(name: str) -> dict[str, Any] | None:
     data = await get({"method": "artist.getinfo", "artist": name, "autocorrect": "1"}, ttl=DAY)
     artist = (data or {}).get("artist")
     if not isinstance(artist, dict):
-        return None
+        return await _artist_info_free(name)
     stats = artist.get("stats") or {}
     return {
         "name": artist.get("name"),
@@ -194,6 +194,30 @@ async def artist_info(name: str) -> dict[str, Any] | None:
         "playcount": _int(stats.get("playcount")),
         "tags": [t.get("name") for t in _as_list((artist.get("tags") or {}).get("tag")) if t.get("name")],
         "bio": _bio_summary((artist.get("bio") or {}).get("summary")),
+    }
+
+
+async def _artist_info_free(name: str) -> dict[str, Any] | None:
+    """Náhrada artist.getInfo bez Last.fm Pro (LFM1, 13. 12.): styly ze
+    štítků MusicBrainz, nejsilnější první. Posluchače nevrací -- fanoušci
+    Deezeru jsou jiné číslo a appka by je ukázala jako posluchače
+    (taste_bridge si Deezer bere sám)."""
+    from app.catalog.musicbrainz import artist_tags_by_name
+
+    if not name.strip():
+        return None
+    try:
+        tags = await artist_tags_by_name(name)
+    except Exception:  # noqa: BLE001 -- výpadek MB = jako dřív bez štítků
+        return None
+    if not tags:
+        return None
+    return {
+        "name": name,
+        "listeners": None,
+        "playcount": None,
+        "tags": [t for t, _ in sorted(tags, key=lambda x: -x[1])],
+        "bio": None,
     }
 
 
@@ -420,4 +444,33 @@ async def tag_summary(tag: str) -> str | None:
     text = (((data or {}).get("tag") or {}).get("wiki") or {}).get("summary") or ""
     text = re.sub(r"<a [^>]*>Read more on Last\.fm</a>\.?", "", text)
     text = html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
-    return text or None
+    return text or await _tag_summary_wikipedia(tag)
+
+
+_GENRE_HINT = {"cs": ("hudeb", "žánr", "styl"), "en": ("music", "genre", "style")}
+
+
+async def _tag_summary_wikipedia(tag: str) -> str | None:
+    """Popis žánru z Wikipedie, když Last.fm mlčí (LFM1, 13. 12.): česky,
+    jinak anglicky; jen článek, jehož popis mluví o hudbě/žánru (jinak by
+    „Metal“ vrátil kov)."""
+    from app.catalog.wikimedia import get_wikimedia_client
+
+    wiki = get_wikimedia_client()
+    base = tag.strip()
+    if not base:
+        return None
+    titles = [base[:1].upper() + base[1:]]
+    for lang, hints in _GENRE_HINT.items():
+        extra = [f"{titles[0]} (hudba)"] if lang == "cs" else [f"{titles[0]} music", f"{titles[0]} (music)"]
+        for title in titles + extra:
+            try:
+                data = await wiki._get_wikipedia_summary(lang, title.replace(" ", "_"))
+            except Exception:  # noqa: BLE001
+                continue
+            if not data or data.get("type") != "standard":
+                continue
+            about = f"{data.get('description') or ''} {(data.get('extract') or '')[:300]}".lower()
+            if any(h in about for h in hints) and (data.get("extract") or "").strip():
+                return data["extract"].strip()
+    return None
