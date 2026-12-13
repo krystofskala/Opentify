@@ -11,6 +11,8 @@ stejné nahrávce jako všude jinde v katalogu, ne v paralelní duplicitě.
 
 from __future__ import annotations
 
+import re
+
 import unicodedata
 
 from sqlalchemy import func
@@ -146,10 +148,25 @@ def find_or_create_recording(
     return recording
 
 
+_VARIANT_WORDS = {"live", "demo", "remix", "instrumental", "acoustic", "karaoke", "rehearsal", "acapella", "cappella", "unplugged"}
+
+
+def is_variant(recording: Recording) -> bool:
+    """Jiná verze stejného názvu: jiná edice, nebo MusicBrainz ji popisuje
+    jako živou/demo/remix ("live, 2024-08-28: Intuit Dome") -- název sám
+    verzi neprozradí."""
+    refs = recording.external_refs or {}
+    if refs.get("otherEdition"):
+        return True
+    words = set(re.findall(r"[a-z]+", (refs.get("mbDisambiguation") or "").lower()))
+    return bool(words & _VARIANT_WORDS)
+
+
 def _prefer_canonical(rows: list[Recording]) -> Recording | None:
-    """Skladba z jiné edice (živá páska u alba) jen, když jiná není --
-    jinak by se soubor/import přilepil k nahodilé verzi."""
-    return next((r for r in rows if not (r.external_refs or {}).get("otherEdition")), rows[0] if rows else None)
+    """Jiná verze (živá páska, demo, jiná edice) jen, když jiná není --
+    jinak by se soubor/import přilepil k nahodilé verzi (13. 12.: poslech
+    "Fake You Out" ze Spotify skončil u živé verze z Intuit Dome)."""
+    return next((r for r in rows if not is_variant(r)), rows[0] if rows else None)
 
 
 def attach_release_if_missing(session: Session, recording: Recording, release: Release | None) -> None:
