@@ -61,7 +61,13 @@ def family(styles: list[str]) -> list[str]:
     out: list[str] = []
     for t in styles:
         group = FAMILY_ALIAS.get(t) or (t if t in SUBGENRES else None)
-        subs = SUBGENRES.get(group, ()) if group else tuple(x for g in parent_genres(t) for x in SUBGENRES.get(g, ()))
+        parents = parent_genres(t)
+        # Složený styl patří do rodiny svého hlavního slova: "indie folk" je
+        # folk, ne celé indie (13. 12.: přes "indie" se do folku dostaly
+        # indie rock, post-punk, art rock -- Radiohead, U2, The Killers).
+        head = [g for g in parents if t.endswith(g)]
+        parents = head or parents
+        subs = SUBGENRES.get(group, ()) if group else tuple(x for g in parents for x in SUBGENRES.get(g, ()))
         out += [x for x in subs if x not in styles and x not in AMBIGUOUS_FAMILY]
     return list(dict.fromkeys(out))
 
