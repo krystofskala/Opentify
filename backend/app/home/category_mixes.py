@@ -488,6 +488,56 @@ def _section_for(category_id: str) -> str | None:
     return SECTION if category_id in (picks or []) else None
 
 
+TRIAL_USERS = {"demo-user"}  # Kryštof (MIX-NOVE krok 3, 12. 12.: nejdřív zkušebně jen jemu)
+
+
+async def _build_trial_v2(
+    c: Category, taste: pm.Taste, familiar: list[str], new: list[str], top_artists: list[str], rng: random.Random
+) -> None:
+    """Zkušební mix kategorie s pravidly v2 vedle živého (MIX-NOVE krok 3,
+    Kryštof 12. 12. „Pak hned 3“): nové skladby stylem jasně mimo jádro
+    kategorie ven (stejná brána jako Denní mixy v2), nejvýš 2 skladby od
+    interpreta, rozestupy a bez hrubých skoků stylu (společný sequencer).
+    Jen u kategorií na Domů a jen pro zkušební profil. Měřeno 13. 12. na
+    živých mixech kategorií: až 6 skladeb od interpreta, 15–26 skoků stylu,
+    až 9 skladeb stylem mimo (Soustředění)."""
+    if g.home_user() not in TRIAL_USERS:
+        return
+    section = _section_for(c.id)
+    if section is None:
+        return
+    from app.home import daily_v2, sequencer
+    from app.home.taste_bridge import artist_styles
+
+    new_artist = await asyncio.to_thread(pm._artists_of, new)
+    artist_of = {**new_artist, **taste.artist_of}
+    styles = await artist_styles(list({artist_of[r] for r in familiar + new if artist_of.get(r)} | set(top_artists[: daily_v2.CORE * 2])))
+    off = daily_v2.style_gate(new, artist_of, styles, top_artists[: daily_v2.CORE * 2])
+    new2 = [r for r in new if r not in off]
+    tracks = sequencer.sequence(
+        familiar, new2, artist_of, size=MIX_SIZE, new_share=1 - FAMILIAR_SHARE, rng=random.Random(rng.random()), styles=styles
+    )
+    report = sequencer.check(tracks, artist_of, set(new2), styles)
+    logger.info(
+        "category mix %s v2 (zkouška): %d skladeb, stylem mimo vyřazeno %d, kontrola %s",
+        c.id, len(tracks), len(off), "ok" if report.ok else "; ".join(report.problems),
+    )
+    if len(tracks) < MIN_MIX_SIZE:
+        return
+    names = [taste.artist_name[a] for a in top_artists[:2] if a in taste.artist_name]
+    g._save_playlist(
+        owner=g.home_user(),
+        source=f"{_source(c.id)}:v2",
+        title=f"Tvůj mix · {c.title} · v2 (zkouška)",
+        description=(f"{', '.join(names)} a další" if names else "Podle toho, co posloucháš"),
+        kind=PlaylistKind.PERSONAL_MIX,
+        section=section,
+        recording_ids=tracks,
+        cover_urls=pm._artist_covers(taste, top_artists) or g._covers_for(tracks),
+        ttl=g.DAILY_TTL,
+    )
+
+
 async def build_category_mix(c: Category, taste: pm.Taste | None = None, shares: dict[str, dict[str, float]] | None = None) -> str | None:
     """Postaví (nebo vrátí dnešní) mix kategorie; `None` = na mix není dost
     tvých skladeb v téhle kategorii."""
@@ -530,6 +580,10 @@ async def build_category_mix(c: Category, taste: pm.Taste | None = None, shares:
                 ttl=g.DAILY_TTL,
             )
             logger.info("category mix %s: %d skladeb (%d známých, %d nových)", c.id, len(tracks), len(familiar), len(new))
+            try:
+                await _build_trial_v2(c, taste, familiar, new, top_artists, rng)
+            except Exception:  # noqa: BLE001 -- zkouška nesmí ohrozit živý mix
+                logger.exception("category mix %s v2 (zkouška)", c.id)
         else:
             await asyncio.to_thread(pm._clear_playlists, g.home_user(), [_source(c.id)])
             logger.info("category mix %s: málo skladeb (%d známých, %d celkem)", c.id, len(familiar), len(tracks))
