@@ -7,19 +7,21 @@ import asyncio
 import hashlib
 import os
 import time
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import AsyncIterator, BinaryIO
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app import download_limits, stream_copy
 from app.auth import get_current_user
 from app.db import engine, get_session
 from app.loudness import WAVEFORM_BUCKETS, decode_waveform, gain_for_client
-from app.models import MediaAsset, MediaAssetStatus, ProvisioningJob
+from app.models import MediaAsset, MediaAssetStatus, ProvisioningJob, ProvisioningJobStatus
+from app.utils import utcnow
 from app.provisioning_service import (
     MEDIA_ROOT,
     enqueue,
@@ -98,6 +100,39 @@ def _provision_sync(recording_id: str, user_id: str, device_id: str | None) -> t
         return None, job, created, status
 
 
+# Skladba, jejíž stažení právě selhalo, se hned znovu nestahuje (13. 12.:
+# appka po selhání zkoušela "Fake You Out" znovu 4×, každý pokus = nový job,
+# celý závod slskd/YouTube 40 s–3,5 min a znovu nic; s tím i pomalý start).
+# Přednačítání (bez "interactive") čeká 6 h, klepnutí uživatele 10 min.
+FAILED_COOLDOWN = timedelta(hours=6)
+FAILED_COOLDOWN_INTERACTIVE = timedelta(minutes=10)
+
+
+def recent_failure(session: Session, recording_id: str, interactive: bool) -> ProvisioningJob | None:
+    """Poslední job skladby, když skončil FAILED před méně než cooldownem."""
+    asset = session.get(MediaAsset, recording_id)
+    if asset is None or asset.status != MediaAssetStatus.FAILED:
+        return None
+    job = session.exec(
+        select(ProvisioningJob)
+        .where(ProvisioningJob.recording_id == recording_id)
+        .order_by(ProvisioningJob.created_at.desc())
+    ).first()
+    if job is None or job.status != ProvisioningJobStatus.FAILED or job.finished_at is None:
+        return None
+    finished = job.finished_at if job.finished_at.tzinfo else job.finished_at.replace(tzinfo=timezone.utc)
+    window = FAILED_COOLDOWN_INTERACTIVE if interactive else FAILED_COOLDOWN
+    return job if utcnow() - finished < window else None
+
+
+def _recent_failure_sync(recording_id: str, interactive: bool) -> dict | None:
+    with Session(engine) as session:
+        job = recent_failure(session, recording_id, interactive)
+        if job is None:
+            return None
+        return {"recordingId": recording_id, "status": "FAILED", "streamUrl": None, "job": _job_out(job), "loudnessGainDb": None}
+
+
 @tracks_router.post("/{recording_id}/provision")
 async def provision_track(
     recording_id: str,
@@ -107,6 +142,10 @@ async def provision_track(
 ):
     user_id, device_id = current
     interactive = body is not None and body.priority == "interactive"
+    failed = await asyncio.to_thread(_recent_failure_sync, recording_id, interactive)
+    if failed is not None:
+        response.status_code = 200
+        return failed
     # Limit nových stahování na člověka (app/download_limits.py) -- jen když
     # by se opravdu začalo stahovat.
     if not await asyncio.to_thread(download_limits.is_admin, user_id):
