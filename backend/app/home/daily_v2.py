@@ -28,8 +28,10 @@ větší rozptyl… ať se různé dny generují z různých témat, nálad, vln
 - 2 místa se střídají po dnech: spící scéna, běžící vlna, nálada (čísla
   z `TrackStyle`) -- `THEMES`.
 
-Zatím zkušebně jen v `TRIAL` profilech vedle starých Denních mixů
-(otázka 4 🅰️). Po týdnu porovnat chycené skladby."""
+V `LIVE` profilech v2 nahrazuje staré Denní mixy (Kryštof 15. 12. 🅰️,
+Porada 1582177406003707935): ukládá se jako `personal:daily-mix:N`
+„Denní mix N“ a staré se nestaví; když v2 nepostaví nic, postaví se staré.
+V `TRIAL` profilech jde v2 jako zkouška vedle starých."""
 
 from __future__ import annotations
 
@@ -47,8 +49,10 @@ from app.utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-TRIAL = {"demo-user"}
+TRIAL: set[str] = set()
+LIVE = {"demo-user"}
 SOURCE = "personal:mix-v2:daily-mix:"
+LIVE_SOURCE = "personal:daily-mix:"
 FAMILIAR_SHARE = 0.7  # jako první mixy (28. 9.)
 MIX_SIZE = 40
 MIN_MIX_SIZE = 15
@@ -313,8 +317,8 @@ async def _theme_cluster(
 
 
 async def build(user_id: str, day: str) -> int:
-    """Postaví zkušební Denní mixy v2 pro `user_id` (volá build_daily_mixes
-    po starých mixech; chyba tady staré mixy neohrozí)."""
+    """Postaví Denní mixy v2 pro `user_id`: v `LIVE` místo starých
+    (`personal:daily-mix:N`), jinak jako zkoušku vedle nich."""
     from app.home import guard, mix_log, novelty, sequencer
     from app.home.taste_bridge import artist_styles
 
@@ -416,11 +420,13 @@ async def build(user_id: str, day: str) -> int:
         new_set = set(new)
         origins = {r: ("new:deezer" if r in new_set else "known") for r in tracks}
         built.append((tracks, description, list(dict.fromkeys([*featured, *cluster.artists])), origins))
+    live = user_id in LIVE
+    prefix = LIVE_SOURCE if live else SOURCE
     for n, (tracks, description, cover_artists, origins) in enumerate(built, start=1):
         g._save_playlist(
             owner=user_id,
-            source=f"{SOURCE}{n}",
-            title=f"Denní mix {n} · v2 (zkouška)",
+            source=f"{prefix}{n}",
+            title=f"Denní mix {n}" if live else f"Denní mix {n} · v2 (zkouška)",
             description=description,
             kind=PlaylistKind.PERSONAL_MIX,
             section="mixes",
@@ -430,7 +436,12 @@ async def build(user_id: str, day: str) -> int:
             origins=origins,
         )
         await g._preprovision(tracks, personal=True)  # klepnutí do mixu bez čekání na stažení
-    await asyncio.to_thread(pm._clear_playlists, user_id, [f"{SOURCE}{n}" for n in range(len(built) + 1, MAX_MIXES + 1)])
+    if not built:
+        return 0  # nic nepřepisovat ani nemazat; naostro se postaví staré mixy
+    stale = [f"{prefix}{n}" for n in range(len(built) + 1, max(MAX_MIXES, pm.MAX_DAILY_MIXES) + 1)]
+    if live:  # zkušební playlisty v2 už nejsou potřeba
+        stale += [f"{SOURCE}{n}" for n in range(1, MAX_MIXES + 1)]
+    await asyncio.to_thread(pm._clear_playlists, user_id, stale)
     try:  # paměť pro zítřek (co dnes bylo) + pauza pro ukázané scény
         await asyncio.to_thread(
             mix_log.record, mkey, day, {str(n): b[0] for n, b in enumerate(built, start=1)},

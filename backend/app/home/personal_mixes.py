@@ -662,6 +662,20 @@ async def build_daily_mixes() -> int:
     done = _already_built("personal:daily-mixes", day)
     if done is not None:
         return done
+    from app.home import daily_v2
+
+    if g.home_user() in daily_v2.LIVE:
+        # Denní mixy v2 naostro místo starých (Kryštof 15. 12. 🅰️, 1582177406003707935);
+        # když selžou nebo nepostaví nic, postaví se staré.
+        try:
+            n = await daily_v2.build(g.home_user(), day)
+        except Exception:  # noqa: BLE001
+            logger.exception("home: Denní mixy v2 selhaly, stavím staré")
+            n = 0
+        if n:
+            logger.info("home: Denní mixy v2 -- %d mixů", n)
+            g._save_snapshot("personal:daily-mixes", {"stamp": day, "count": n})
+            return n
     taste = await asyncio.to_thread(load_taste, g.home_user())
     deliberate = set(taste.liked) | taste.library | taste.playlisted
     if len(taste.known) < 20 or (len(deliberate) < 20 and taste.listen_days < 3):
@@ -894,8 +908,6 @@ async def build_daily_mixes() -> int:
         _clear_playlists, g.home_user(), [f"personal:daily-mix:{n}" for n in range(built + 1, MAX_DAILY_MIXES + 1)]
     )
     g._save_snapshot("personal:daily-mixes", {"stamp": day, "count": built})
-    from app.home import daily_v2
-
     if g.home_user() in daily_v2.TRIAL:
         # MIX-NOVE v2 zkouška vedle starých (Kryštof 12. 12.); chyba nesmí shodit staré mixy.
         try:
