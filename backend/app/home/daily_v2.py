@@ -65,8 +65,11 @@ MOODS = {
     "happy": "veselá", "sad": "smutná", "relaxed": "klidná",
     "aggressive": "nabitá", "danceable": "do tance", "acoustic": "akustická",
 }
-MOOD_MIN = 0.6  # známá skladba patří do nálady od tohohle skóre
-MOOD_VETO = 0.25  # nová s rozborem pod tímhle do nálady ne
+# Prahy podle rozložení 7133 rozborů (14. 12.; modely jsou posunuté, medián
+# sad 0,62, relaxed 0,81): známá skladba patří do nálady zhruba z horní
+# čtvrtiny, nová s rozborem pod dolní čtvrtinou do nálady ne.
+MOOD_MIN = {"happy": 0.6, "sad": 0.85, "relaxed": 0.95, "aggressive": 0.45, "danceable": 0.9, "acoustic": 0.96}
+MOOD_VETO = {"happy": 0.1, "sad": 0.26, "relaxed": 0.47, "aggressive": 0.02, "danceable": 0.03, "acoustic": 0.2}
 MOOD_MIN_TRACKS = 20
 
 
@@ -300,7 +303,7 @@ async def _theme_cluster(
     if theme == "mood":
         mood = mood_for(day, user_id)
         scores = await asyncio.to_thread(_mood_scores, pool, mood)
-        fits = [r for r, v in scores.items() if v >= MOOD_MIN]
+        fits = [r for r, v in scores.items() if v >= MOOD_MIN[mood]]
         if len(fits) < MOOD_MIN_TRACKS:
             return None
         per_artist = Counter(taste.artist_of.get(r) for r in fits if taste.artist_of.get(r))
@@ -379,7 +382,7 @@ async def build(user_id: str, day: str) -> int:
         if cluster.kind.startswith("mood:"):
             mood = cluster.kind.split(":", 1)[1]
             scores = await asyncio.to_thread(_mood_scores, new, mood)
-            new = [r for r in new if scores.get(r, 1.0) >= MOOD_VETO]  # bez rozboru projde (jako dnes)
+            new = [r for r in new if scores.get(r, 1.0) >= MOOD_VETO[mood]]  # bez rozboru projde (jako dnes)
         new_artist = await asyncio.to_thread(pm._artists_of, new)
         artist_of = {**new_artist, **taste.artist_of}
         styles = await artist_styles(

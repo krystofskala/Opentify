@@ -10,7 +10,10 @@ Stone s čímkoli. Teď se rozhoduje u každé skladby ze tří zdrojů:
    nemá (8. 10.: z 539 jen 55 nějaké, nálady skoro žádné),
 2. skladba v redakčním playlistu nálady na Deezeru (číslo nebo jméno),
 3. vlastní rozbor zvuku (`TrackFeatures`: energie, tempo) -- sám dokladem jen
-   u Spánku (energie necítí „cvičení“), jinak veto (balada do Cvičení ne).
+   u Spánku (energie necítí „cvičení“), jinak veto (balada do Cvičení ne),
+4. nálady z rozboru zvuku (`TrackStyle`, modely Essentia; ze souboru i z
+   úryvku YouTube, MOOD1 14. 12.) -- doklad i veto podle `STYLE_RULES`.
+   Last.fm štítky od prosince nechodí, tohle je hlavní zdroj.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from sqlmodel import Session, select
 from app.catalog import lastfm
 from app.catalog.identity import is_own_artist
 from app.db import engine
-from app.models import Artist, Recording, TrackFeatures
+from app.models import Artist, Recording, TrackFeatures, TrackStyle
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,43 @@ MIN_TAG = 20
 JUNK_ARTISTS = {"deezer", "various artists", "various", "unknown artist", "[unknown]"}
 
 
+# Nálada z TrackStyle: (doklad, veto) jako funkce čísel 0-1. Prahy podle
+# rozložení 7133 rozebraných skladeb (14. 12.): modely jsou posunuté (medián
+# „sad“ 0,62, „relaxed“ 0,81, „aggressive“ 0,01), proto doklad ~horní čtvrtina,
+# veto jen jasný opak. Bez pravidla (romance, roadtrip) se TrackStyle nepoužije.
+def _g(st: dict, k: str) -> float:
+    v = st.get(k)
+    return 0.5 if v is None else float(v)
+
+
+STYLE_RULES = {
+    "sad": (lambda s: _g(s, "sad") >= 0.85, lambda s: _g(s, "happy") >= 0.8 and _g(s, "sad") < 0.3),
+    "feelgood": (lambda s: _g(s, "happy") >= 0.6, lambda s: _g(s, "sad") >= 0.9 and _g(s, "happy") < 0.15),
+    "chill": (lambda s: _g(s, "relaxed") >= 0.95 and _g(s, "aggressive") < 0.1, lambda s: _g(s, "aggressive") >= 0.45),
+    "sleep": (
+        lambda s: _g(s, "relaxed") >= 0.97 and _g(s, "aggressive") < 0.05 and _g(s, "danceable") < 0.2,
+        lambda s: _g(s, "aggressive") >= 0.3 or _g(s, "danceable") >= 0.7,
+    ),
+    "focus": (lambda s: _g(s, "relaxed") >= 0.9 and _g(s, "voice") < 0.5, lambda s: _g(s, "aggressive") >= 0.45),
+    "workout": (
+        lambda s: _g(s, "aggressive") >= 0.45 or _g(s, "danceable") >= 0.9,
+        lambda s: _g(s, "relaxed") >= 0.97 and _g(s, "danceable") < 0.1,
+    ),
+    "party": (lambda s: _g(s, "danceable") >= 0.9, lambda s: _g(s, "danceable") < 0.05 and _g(s, "relaxed") >= 0.95),
+    "morning": (lambda s: _g(s, "happy") >= 0.5 and _g(s, "aggressive") < 0.1, lambda s: _g(s, "aggressive") >= 0.45),
+}
+
+
+def style_verdict(mood: str, st: dict | None) -> int:
+    """+1 = rozbor nálad skladbu do nálady dokládá, -1 = jasně odporuje, 0 = nevíme."""
+    rule = STYLE_RULES.get(mood)
+    if rule is None or not st:
+        return 0
+    if rule[1](st):
+        return -1
+    return 1 if rule[0](st) else 0
+
+
 @dataclass
 class TrackInfo:
     title: str
@@ -55,6 +95,7 @@ class TrackInfo:
     own: bool
     energy: float | None
     bpm: float | None
+    style: dict | None = None  # nálady z TrackStyle
 
 
 def audio_veto(mood: str, energy: float | None, bpm: float | None) -> bool:
@@ -115,11 +156,21 @@ def _infos(rids: list[str]) -> dict[str, TrackInfo]:
             f.recording_id: f
             for f in session.exec(select(TrackFeatures).where(TrackFeatures.recording_id.in_(rids))).all()  # type: ignore[attr-defined]
         }
+        styles = {
+            t.recording_id: {
+                k: getattr(t, k) for k in ("happy", "sad", "relaxed", "aggressive", "danceable", "acoustic", "voice")
+            }
+            for t in session.exec(
+                select(TrackStyle).where(TrackStyle.recording_id.in_(rids), TrackStyle.error.is_(None))  # type: ignore[attr-defined,union-attr]
+            ).all()
+        }
     out: dict[str, TrackInfo] = {}
     for rid, title, dz, name, artist_id in rows:
         f = feats.get(rid)
         bpm = f.bpm if f is not None and (f.bpm_confidence or 0) >= 0.3 else None
-        out[rid] = TrackInfo(title or "", name or "", dz, is_own_artist(artist_id), f.energy if f else None, bpm)
+        out[rid] = TrackInfo(
+            title or "", name or "", dz, is_own_artist(artist_id), f.energy if f else None, bpm, styles.get(rid)
+        )
     return out
 
 
@@ -150,10 +201,11 @@ async def evidence(
     out: dict[str, float] = {}
     for rid, tags in zip(ids, tag_lists):
         info = infos[rid]
-        if audio_veto(mood, info.energy, info.bpm):
+        verdict = style_verdict(mood, info.style)
+        if verdict < 0 or audio_veto(mood, info.energy, info.bpm):
             out[rid] = -1.0
             continue
-        score = 0.0
+        score = 1.0 if verdict > 0 else 0.0
         key = track_key(info.artist, info.title)
         if tag_strength(tags, mood) >= MIN_TAG:
             score += 1.0

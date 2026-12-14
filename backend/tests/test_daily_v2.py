@@ -77,3 +77,15 @@ def test_pametovy_klic_nepleti_stare_mixy():
     # mix_log.recent(user) hledá "mixlog:{user}:%" -- klíč v2 do toho nesmí spadnout
     k = daily_v2.memory_key("demo-user")
     assert not f"mixlog:{k}:2026-12-14".startswith("mixlog:demo-user:")
+
+
+def test_nalada_z_rozboru_doklad_a_veto():
+    from app.home.mood_tracks import style_verdict
+
+    assert style_verdict("sad", {"sad": 0.95, "happy": 0.05}) == 1
+    assert style_verdict("sad", {"sad": 0.1, "happy": 0.9}) == -1
+    assert style_verdict("sad", {"sad": 0.6, "happy": 0.3}) == 0
+    assert style_verdict("party", {"danceable": 0.99}) == 1
+    assert style_verdict("sleep", {"relaxed": 0.99, "aggressive": 0.5}) == -1
+    assert style_verdict("romance", {"sad": 0.99}) == 0  # bez pravidla
+    assert style_verdict("sad", None) == 0
