@@ -1297,6 +1297,21 @@ async def _style_clips_tick(r) -> None:
     await style_clips.tick(r, CONSUMER_NAME)
 
 
+async def _stream_copy_tick(r) -> None:
+    # Lehké AAC kopie bezztrátových souborů pro telefon dopředu (RYCH1,
+    # app/stream_copy.py; jen se STREAM_APP_AAC=1). Zámek napříč replikami.
+    from app import stream_copy
+
+    if not stream_copy.app_aac_enabled():
+        return
+    if not await r.set("maintenance:stream-copy", CONSUMER_NAME, nx=True, ex=300):
+        return
+    try:
+        await stream_copy.pregenerate()
+    finally:
+        await r.delete("maintenance:stream-copy")
+
+
 async def _vpn_port_tick(r) -> None:
     # Port z ProtonVPN do slskd (app/vpn_ports.py) -- jednou za minutu.
     if await r.set("maintenance:vpn-port", CONSUMER_NAME, nx=True, ex=60):
@@ -1345,6 +1360,7 @@ async def main() -> None:
             _housekeep("file-tags", "tagy / sdílená složka selhaly", lambda: _tags_and_share(r))
             _housekeep("db-backup", "záloha databáze selhala", lambda: _db_backup(r))
             _housekeep("style-clips", "úryvky pro rozbor nálady selhaly", lambda: _style_clips_tick(r))
+            _housekeep("stream-copy", "kopie pro telefon selhaly", lambda: _stream_copy_tick(r))
             _housekeep("upgrades", "zpracování upgradů selhalo", lambda: _process_due_upgrades(r))
             _housekeep("spoken", "stahování audioknih selhalo", lambda: _spoken_tick(r))
             # Řady knih (Wikidata) zvlášť -- stahování knih na ně nečeká.

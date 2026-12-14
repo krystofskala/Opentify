@@ -11,7 +11,7 @@ from datetime import timedelta, timezone
 from pathlib import Path
 from typing import AsyncIterator, BinaryIO
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -249,7 +249,7 @@ _TAIL_POLL_INTERVAL_S = 0.25
 
 
 @tracks_router.get("/{recording_id}/stream")
-async def stream_track(recording_id: str, session: Session = Depends(get_session)):
+async def stream_track(recording_id: str, request: Request, session: Session = Depends(get_session)):
     asset = session.get(MediaAsset, recording_id)
     if asset is None or not asset.storage_path:
         raise HTTPException(
@@ -273,8 +273,11 @@ async def stream_track(recording_id: str, session: Session = Depends(get_session
                 else "Soubor skladby na serveru chybí.",
             )
         # Hi-res (např. FLAC 192 kHz) jako menší bezztrátová kopie -- viz app/stream_copy.py.
-        path = await stream_copy.path_for_stream(recording_id, path, asset.bitrate_kbps)
-        return FileResponse(path, media_type=media_type)
+        # + lehká AAC kopie pro appku v telefonu (RYCH1, STREAM_APP_AAC).
+        path = await stream_copy.path_for_stream(
+            recording_id, path, asset.bitrate_kbps, request.headers.get("user-agent")
+        )
+        return FileResponse(path, media_type=_MEDIA_TYPES.get(path.suffix.lower()) or media_type)
 
     if asset.status == MediaAssetStatus.DOWNLOADING and path.is_relative_to(MEDIA_ROOT):
         # Hotový soubor už přesunutý do MEDIA_ROOT, jen ještě běží kontrola
