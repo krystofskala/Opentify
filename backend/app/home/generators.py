@@ -164,7 +164,16 @@ def _save_playlist(
     """`origins`: skladba -> odkud ji skládání vzalo (PlaylistItem.origin)."""
     origins = origins or {}
     with Session(engine) as session:
-        playlist = session.exec(select(Playlist).where(Playlist.owner_user_id == owner, Playlist.source == source)).first()
+        found = session.exec(select(Playlist).where(Playlist.owner_user_id == owner, Playlist.source == source)).all()
+        # Jeden zdroj = jeden playlist. Souběžná stavba 8. 10. nechala u Blendu
+        # staré kopie, které se už nepřestavovaly a visely vedle nových
+        # (Kryštof 15. 12.: "moc se duplikujou"); nejnovější zůstane, zbytek pryč.
+        found.sort(key=lambda p: (p.generated_at is not None, p.generated_at or p.updated_at), reverse=True)
+        playlist = found[0] if found else None
+        for extra in found[1:]:
+            for item in session.exec(select(PlaylistItem).where(PlaylistItem.playlist_id == extra.id)).all():
+                session.delete(item)
+            session.delete(extra)
         if playlist is None:
             playlist = Playlist(owner_user_id=owner, title=title, kind=kind, source=source)
             session.add(playlist)
