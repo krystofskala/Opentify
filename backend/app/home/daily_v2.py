@@ -429,6 +429,7 @@ async def build(user_id: str, day: str) -> int:
             ttl=g.DAILY_TTL,
             origins=origins,
         )
+        await g._preprovision(tracks, personal=True)  # klepnutí do mixu bez čekání na stažení
     await asyncio.to_thread(pm._clear_playlists, user_id, [f"{SOURCE}{n}" for n in range(len(built) + 1, MAX_MIXES + 1)])
     try:  # paměť pro zítřek (co dnes bylo) + pauza pro ukázané scény
         await asyncio.to_thread(

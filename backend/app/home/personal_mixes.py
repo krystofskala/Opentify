@@ -888,7 +888,7 @@ async def build_daily_mixes() -> int:
             ttl=g.DAILY_TTL,
             origins=origins.get(_idx),
         )
-        await g._preprovision(tracks[:1])
+        await g._preprovision(tracks, personal=True)
     built = len(results)
     await asyncio.to_thread(
         _clear_playlists, g.home_user(), [f"personal:daily-mix:{n}" for n in range(built + 1, MAX_DAILY_MIXES + 1)]
@@ -1528,7 +1528,7 @@ async def build_discover_weekly() -> int:
         ttl=timedelta(days=7),
         origins={r: "new:deezer-top" for r in picked},
     )
-    await g._preprovision(picked[:1])
+    await g._preprovision(picked, personal=True)
     g._save_snapshot("personal:discover-weekly", {"stamp": week, "count": len(picked[:30])})
     return len(picked[:30])
 

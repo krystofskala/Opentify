@@ -87,6 +87,12 @@ DAILY_TTL = timedelta(hours=24)
 _BACKGROUND_GAP_S = 0.35
 _PREPROVISION_PER_PLAYLIST = 2
 _PREPROVISION_DAILY_CAP = 30
+# Osobní playlisty (mixy, Objevy): prvních N skladeb předem na server --
+# klepnutí do mixu pak nečeká na stažení (RYCH1 14. 12.: 40 % z prvních pěti
+# skladeb Kryštofových mixů nebylo stažených, start pak 3,6 s, p90 12 s).
+# Vlastní denní strop, ať žebříčky a mixy neberou místo jeden druhému.
+PERSONAL_HEAD = 8
+_PERSONAL_DAILY_CAP = 600
 
 _anti_ai = AntiAIFilter()
 _http = httpx.AsyncClient(timeout=20.0)
@@ -276,19 +282,23 @@ def _cap_trending(recordings: list[Any], per_artist: int = 2, size: int = 40) ->
     return out
 
 
-async def _preprovision(recording_ids: list[str]) -> None:
+async def _preprovision(recording_ids: list[str], personal: bool = False) -> None:
     """První skladby žebříčků předem stáhnout (NE-interaktivní fronta), ať
     se na Domů pouští okamžitě. Denní strop -- žebříčky se mění, ať to
-    nezahltí Soulseek/YouTube."""
+    nezahltí Soulseek/YouTube. `personal`: osobní playlist (prvních
+    `PERSONAL_HEAD`, vlastní strop)."""
     redis = get_redis()
-    key = f"home:preprovision:{date.today().isoformat()}"
-    for recording_id in recording_ids[:_PREPROVISION_PER_PLAYLIST]:
+    if personal:
+        key, head, cap = f"home:preprovision-personal:{date.today().isoformat()}", PERSONAL_HEAD, _PERSONAL_DAILY_CAP
+    else:
+        key, head, cap = f"home:preprovision:{date.today().isoformat()}", _PREPROVISION_PER_PLAYLIST, _PREPROVISION_DAILY_CAP
+    for recording_id in recording_ids[:head]:
         with Session(engine) as session:
             asset = session.get(MediaAsset, recording_id)
             if asset is not None and asset.status == MediaAssetStatus.AVAILABLE:
                 continue
             used = int(await redis.get(key) or 0)
-            if used >= _PREPROVISION_DAILY_CAP:
+            if used >= cap:
                 return
             _asset, job, created = get_or_create_job(session, recording_id, HOME_USER_ID, None)
             if job is not None and created:

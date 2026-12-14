@@ -536,6 +536,7 @@ async def _build_trial_v2(
         cover_urls=pm._artist_covers(taste, top_artists) or g._covers_for(tracks),
         ttl=g.DAILY_TTL,
     )
+    await g._preprovision(tracks, personal=True)
 
 
 async def build_category_mix(c: Category, taste: pm.Taste | None = None, shares: dict[str, dict[str, float]] | None = None) -> str | None:
@@ -580,6 +581,7 @@ async def build_category_mix(c: Category, taste: pm.Taste | None = None, shares:
                 ttl=g.DAILY_TTL,
             )
             logger.info("category mix %s: %d skladeb (%d známých, %d nových)", c.id, len(tracks), len(familiar), len(new))
+            await g._preprovision(tracks, personal=True)
             try:
                 await _build_trial_v2(c, taste, familiar, new, top_artists, rng)
             except Exception:  # noqa: BLE001 -- zkouška nesmí ohrozit živý mix
