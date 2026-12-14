@@ -336,6 +336,10 @@ class TrackFeatures(SQLModel, table=True):
     centroid_hz: float | None = None
     head_silence_s: float | None = None
     tail_silence_s: float | None = None
+    # "yt" = z úryvku YouTube (nestažená skladba, PREV1 14. 12.); None u
+    # version 0 = starý rozbor z ukázky Deezeru (podmínky ho zakazují, nahradí
+    # se úryvkem z YouTube); vyšší verze = celý stažený soubor.
+    source: str | None = None
     updated_at: datetime = Field(default_factory=utcnow)
 
 

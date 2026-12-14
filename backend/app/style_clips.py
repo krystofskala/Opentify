@@ -12,6 +12,8 @@ stažení. Proto:
 3. Služba `analyzer` WAV rozebere stejnými modely jako stažené soubory,
    uloží jen čísla do `TrackStyle` se `source = "yt"` a WAV smaže. Když se
    skladba později stáhne celá, rozbor ze souboru ho přepíše.
+4. Ze stejného staženého zvuku worker hned spočítá energii a tempo
+   (`TrackFeatures`, `source = "yt"`, PREV1 14. 12.) -- místo ukázek Deezeru.
 
 Měřeno 13. 12. na 10 stažených skladbách: nálady se od rozboru celého
 souboru liší o 0,003-0,03 (stupnice 0-1), styl kosinus 0,94. Ukázky
@@ -62,16 +64,20 @@ def _redis():
     return _sync_client
 
 
-def enqueue(recording_ids: list[str]) -> None:
-    """Přidat do fronty (bez duplicit, starší mají přednost). Nikdy nevyhodí
-    -- fronta je doplněk, stavbu mixu nesmí zastavit."""
+def enqueue(recording_ids: list[str], front: bool = False) -> None:
+    """Přidat do fronty (bez duplicit, starší mají přednost; `front` = hned
+    na začátek, např. nové v Pusť teď). Nikdy nevyhodí -- fronta je doplněk,
+    stavbu mixu nesmí zastavit."""
     ids = [r for r in dict.fromkeys(recording_ids) if r]
     if not ids:
         return
     try:
         r = _redis()
         now = time.time()
-        r.zadd(QUEUE, {rid: now for rid in ids}, nx=True)
+        if front:
+            r.zadd(QUEUE, {rid: 0 for rid in ids})
+        else:
+            r.zadd(QUEUE, {rid: now for rid in ids}, nx=True)
         if r.zcard(QUEUE) > QUEUE_MAX:
             r.zremrangebyrank(QUEUE, QUEUE_MAX, -1)
     except Exception as exc:  # noqa: BLE001
@@ -82,9 +88,10 @@ def _miss_key(recording_id: str) -> str:
     return f"style:miss:{recording_id}"
 
 
-def _needs(recording_ids: list[str]) -> dict[str, tuple[str, str, int | None]]:
-    """Ze skladeb ty, které rozbor nemají ani nečekají na rozbor souboru:
-    id -> (interpret, název, délka ms)."""
+def _needs(recording_ids: list[str]) -> dict[str, tuple[str, str, int | None, bool, bool]]:
+    """Ze skladeb ty, kterým chybí rozbor nálad/stylu nebo energie a nečekají
+    na rozbor souboru: id -> (interpret, název, délka ms, chybí styl, chybí energie)."""
+    from app import preview_features
     from app.models import Artist, MediaAsset, MediaAssetStatus, Recording, TrackStyle
 
     with Session(engine) as session:
@@ -97,12 +104,20 @@ def _needs(recording_ids: list[str]) -> dict[str, tuple[str, str, int | None]]:
                 )
             ).all()
         )
+    candidates = [r for r in recording_ids if r not in have_file]
+    no_energy = set(preview_features.missing(candidates)) if candidates else set()
+    want = [r for r in candidates if r not in done or r in no_energy]
+    if not want:
+        return {}
+    with Session(engine) as session:
         rows = session.exec(
             select(Recording.id, Artist.name, Recording.title, Recording.duration_ms)
             .join(Artist, Artist.id == Recording.artist_id)
-            .where(Recording.id.in_([r for r in recording_ids if r not in done and r not in have_file]))  # type: ignore[attr-defined]
+            .where(Recording.id.in_(want))  # type: ignore[attr-defined]
         ).all()
-    return {rid: (name, title, dur) for rid, name, title, dur in rows if name and title}
+    return {
+        rid: (name, title, dur, rid not in done, rid in no_energy) for rid, name, title, dur in rows if name and title
+    }
 
 
 def _words(text: str) -> str:
@@ -139,8 +154,11 @@ def pick_video(entries: list[dict], artist: str, title: str, duration_ms: int | 
     return None
 
 
-def _fetch_clip(recording_id: str, artist: str, title: str, duration_ms: int | None) -> bool:
-    """Synchronní (yt-dlp, ffmpeg) -- volat přes `asyncio.to_thread`."""
+def _fetch_clip(
+    recording_id: str, artist: str, title: str, duration_ms: int | None, style: bool = True, energy: bool = True
+) -> bool:
+    """Synchronní (yt-dlp, ffmpeg) -- volat přes `asyncio.to_thread`.
+    `style`: WAV pro analyzer (nálady, styl); `energy`: energie a tempo hned tady."""
     import yt_dlp
 
     from app.providers import _ytdlp_proxy_opts
@@ -168,6 +186,13 @@ def _fetch_clip(recording_id: str, artist: str, title: str, duration_ms: int | N
         if not files:
             return False
         start = max(0.0, float(video["duration"]) / 2 - CLIP_S / 2)
+        ok_energy = False
+        if energy:
+            from app import preview_features
+
+            ok_energy = preview_features.analyze_file(recording_id, str(files[0]), start, CLIP_S)
+        if not style:
+            return ok_energy
         part = CLIP_DIR / f"{recording_id}.wav.part"
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.1f}", "-i", str(files[0]), "-t", str(CLIP_S),
@@ -202,8 +227,10 @@ def _backfill() -> list[str]:
                 " SELECT pi.recording_id, 0 FROM playlistitem pi JOIN playlist p ON p.id = pi.playlist_id"
                 " WHERE p.source LIKE 'personal:%' OR p.source LIKE 'home:%'"
                 ") x LEFT JOIN trackstyle t ON t.recording_id = x.rid"
+                " LEFT JOIN trackfeatures f ON f.recording_id = x.rid"
                 " LEFT JOIN mediaasset m ON m.recording_id = x.rid AND m.status = 'AVAILABLE'"
-                " WHERE t.recording_id IS NULL AND m.recording_id IS NULL"
+                " WHERE m.recording_id IS NULL AND (t.recording_id IS NULL OR f.recording_id IS NULL"
+                " OR (f.version = 0 AND f.source IS NULL))"
                 " GROUP BY rid ORDER BY MAX(n) DESC LIMIT :lim"
             ).bindparams(lim=BACKFILL_BATCH * 3)
         ).all()
@@ -233,10 +260,10 @@ async def tick(r, consumer: str) -> int:
             return 0
         todo = await asyncio.to_thread(_needs, ids)
         made = 0
-        for rid, (artist, title, dur) in list(todo.items())[:PER_TICK]:
+        for rid, (artist, title, dur, style, energy) in list(todo.items())[:PER_TICK]:
             if await r.get(_miss_key(rid)):
                 continue
-            ok = await asyncio.to_thread(_fetch_clip, rid, artist, title, dur)
+            ok = await asyncio.to_thread(_fetch_clip, rid, artist, title, dur, style, energy)
             if ok:
                 made += 1
             else:

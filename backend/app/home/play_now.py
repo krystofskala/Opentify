@@ -723,7 +723,8 @@ async def _smooth(
 ) -> tuple[list[str], set[str], list[str]]:
     """Plynulé přechody v celé várce (bod 4 + nahlášený skok YUNGBLUD ->
     Tenório Jr., 7. 10.):
-    1. nové skladby bez rozboru -> rozbor z 30s ukázky Deezeru (nejvýš 4 s);
+    1. nové skladby bez rozboru -> dopředu fronty úryvků z YouTube (nečeká se;
+       dřív ukázky Deezeru, jejich podmínky to zakazují);
     2. nové, které zvukem odporují zvolené náladě, ven;
     3. celou várku (známé i nové) seřadit od skladby, která právě hraje
        (energie konce -> začátku, tempo, vzdálenost stylů);
