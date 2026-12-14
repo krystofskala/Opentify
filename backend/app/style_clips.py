@@ -45,6 +45,7 @@ SR = 16000
 MAX_WAITING = 40  # tolik WAV smí čekat na analyzer, pak worker počká
 PER_TICK = 6
 DURATION_TOLERANCE_S = 15
+RETRY_TTL_S = 6 * 3600
 MISS_TTL_S = 30 * 86400
 BACKFILL_WHEN_BELOW = 100
 BACKFILL_BATCH = 300
@@ -156,9 +157,11 @@ def pick_video(entries: list[dict], artist: str, title: str, duration_ms: int | 
 
 def _fetch_clip(
     recording_id: str, artist: str, title: str, duration_ms: int | None, style: bool = True, energy: bool = True
-) -> bool:
+) -> bool | None:
     """Synchronní (yt-dlp, ffmpeg) -- volat přes `asyncio.to_thread`.
-    `style`: WAV pro analyzer (nálady, styl); `energy`: energie a tempo hned tady."""
+    `style`: WAV pro analyzer (nálady, styl); `energy`: energie a tempo hned tady.
+    True = hotovo, False = na YouTube není (nezkoušet měsíc), None = chvilková
+    chyba (zkusit za `RETRY_TTL_S`)."""
     import yt_dlp
 
     from app.providers import _ytdlp_proxy_opts
@@ -169,7 +172,7 @@ def _fetch_clip(
             info = ydl.extract_info(f"ytsearch5:{artist} - {title}", download=False)
     except Exception as exc:  # noqa: BLE001
         logger.info("úryvek %s: hledání selhalo: %s", recording_id[:8], str(exc)[:120])
-        return False
+        return None  # chvilková chyba (proxy, síť)
     video = pick_video(list((info or {}).get("entries") or []), artist, title, duration_ms)
     if video is None:
         return False
@@ -181,7 +184,9 @@ def _fetch_clip(
                 ydl.download([url])
         except Exception as exc:  # noqa: BLE001
             logger.info("úryvek %s: stažení selhalo: %s", recording_id[:8], str(exc)[:120])
-            return False
+            # Věkové omezení se nespraví; chyby spojení přes proxy (SSL, 403)
+            # bývají chvilkové -- zkusit znovu za pár hodin, ne za 30 dní.
+            return False if "age" in str(exc).lower() or "sign in" in str(exc).lower() else None
         files = list(Path(tmp).glob("a.*"))
         if not files:
             return False
@@ -267,7 +272,7 @@ async def tick(r, consumer: str) -> int:
             if ok:
                 made += 1
             else:
-                await r.set(_miss_key(rid), 1, ex=MISS_TTL_S)
+                await r.set(_miss_key(rid), 1, ex=MISS_TTL_S if ok is False else RETRY_TTL_S)
         rest = list(todo)[PER_TICK:]
         if rest:  # nestihnuté zpátky na začátek fronty
             await r.zadd(QUEUE, {rid: 0 for rid in rest})
