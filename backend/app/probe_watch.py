@@ -6,7 +6,7 @@ Dva zdroje:
     (web/nginx.conf, sdílený svazek); odpověď se nemění,
   - API: požadavek z internetu, který nenašel žádnou cestu (404 bez routy).
 
-Souhrn nejvýš jednou za hodinu a jen od `MIN_HITS` pokusů; tiché upozornění
+Souhrn nejvýš jednou za den (dřív za hodinu) a jen od `MIN_HITS` pokusů; tiché upozornění
 (nízká priorita) -- informace, ne poplach.
 """
 
@@ -21,7 +21,7 @@ from collections import Counter
 logger = logging.getLogger(__name__)
 
 PROBE_LOG = os.environ.get("PROBE_LOG", "/data/probe/funnel-unknown.log")
-EVERY_S = 3600
+EVERY_S = 24 * 3600  # NTFY1 14. 12.: dřív každou hodinu, jen šum -- teď denní souhrn, tichý
 MIN_HITS = 3
 MAX_LOG_BYTES = 1_000_000
 MAX_READ_BYTES = 256_000  # na jeden tik -- zbytek příště (zahlcení nesmí nafouknout paměť)
@@ -95,7 +95,7 @@ def summary() -> tuple[str, str] | None:
         paths.update(c)
     top = ", ".join(p for p, _ in paths.most_common(4))
     ips = len(_pending)
-    return "🤖 Boti zkoušeli adresy", f"{hits}× z {ips} IP za poslední hodinu: {top}"
+    return "🤖 Boti zkoušeli adresy", f"{hits}× z {ips} IP za poslední den: {top} (nic se nedostalo dovnitř)"
 
 
 def flush(now: float | None = None) -> bool:
@@ -108,7 +108,7 @@ def flush(now: float | None = None) -> bool:
         return False
     from app.notify import notify
 
-    notify(msg[0], msg[1], priority=2)  # bez štítku "robot" -- ntfy ho kreslí jako druhého 🤖
+    notify(msg[0], msg[1], priority=1)  # bez štítku "robot" -- ntfy ho kreslí jako druhého 🤖
     _pending.clear()
     _last_sent = now
     return True

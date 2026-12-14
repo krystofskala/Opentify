@@ -34,15 +34,15 @@ def test_summary_needs_a_few_hits_and_is_hourly(monkeypatch):
     monkeypatch.setattr(notify_mod, "notify", lambda title, msg, **kw: sent.append((title, msg, kw)))
     pw.record("3.3.3.3", "/.env")
     pw.record("3.3.3.3", "/.env")
-    assert pw.flush(now=10_000) is False  # 2 pokusy -- ještě nic
+    assert pw.flush(now=100_000) is False  # 2 pokusy -- ještě nic
     pw.record("4.4.4.4", "/wp-admin")
-    assert pw.flush(now=10_000) is True
+    assert pw.flush(now=100_000) is True
     assert "3× z 2 IP" in sent[0][1] and "/.env" in sent[0][1]
-    assert sent[0][2]["priority"] == 2
+    assert sent[0][2]["priority"] == 1
     for _ in range(5):
         pw.record("5.5.5.5", "/x.php")
-    assert pw.flush(now=10_100) is False  # do hodiny znovu ne
-    assert pw.flush(now=10_000 + pw.EVERY_S) is True
+    assert pw.flush(now=100_100) is False  # do druhého dne znovu ne
+    assert pw.flush(now=100_000 + pw.EVERY_S) is True
 
 
 def test_api_unknown_path_from_internet_is_recorded(monkeypatch):
