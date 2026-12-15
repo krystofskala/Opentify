@@ -219,7 +219,17 @@ async def build_async(blend_id: str) -> int:
     seeds = _interleave(top_a[:6], top_b[:6], limit=12)
     discover = await _similar_for(seeds, users, known | set(mixes["blend"]), rng, 30)
     mixes["discover"] = discover if len(discover) >= MIN_NEW else []
-    return await asyncio.to_thread(_save, blend_id, mixes)
+    n = await asyncio.to_thread(_save, blend_id, mixes)
+    # BLEND1 krok 1: zkušební Blend v2 vedle starého (Kryštof 🅰️ 15. 12.); chyba starý nesmí shodit.
+    try:
+        from app import blend_v2
+
+        await blend_v2.build_trial(blend_id, user_a, user_b, top_a, top_b, shared)
+    except Exception:  # noqa: BLE001
+        import logging
+
+        logging.getLogger(__name__).exception("Blend v2 (zkouška) selhal")
+    return n
 
 
 def build(blend_id: str) -> int:

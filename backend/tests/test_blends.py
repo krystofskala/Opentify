@@ -72,3 +72,36 @@ def test_blend_balances_thin_partner_and_respects_both_filters(monkeypatch) -> N
 
             new = {i.recording_id for i in s.exec(select(PlaylistItem).where(PlaylistItem.playlist_id == pls["new"].id)).all()}
         assert not new & set(items)  # Nové objevy nekopírují Blend
+
+
+def test_blend_v2_zkouska_jen_u_trial_clena(monkeypatch) -> None:
+    from app import blend_v2
+    from app.home import taste_bridge
+
+    a_user, b_user = "bv-a-" + uuid.uuid4().hex[:6], "bv-b-" + uuid.uuid4().hex[:6]
+    a_tracks, b_tracks = _recs("Folk A", 30), _recs("Grass B", 30)
+    _listen(a_user, a_tracks)
+    _listen(b_user, b_tracks)
+    with Session(engine) as s:
+        b = Blend(user_a=a_user, user_b=b_user, created_by=a_user, status="active")
+        s.add(b)
+        s.commit()
+        blend_id = b.id
+        arts = {s.get(Recording, r).artist_id: ("A" if r in a_tracks else "B") for r in a_tracks + b_tracks}
+    taste_cache.invalidate()
+
+    async def fake_styles(ids):
+        return {a: ({"indie folk": 1.0, "folk": 0.8} if arts.get(a) == "A" else {"bluegrass": 1.0, "folk": 0.8}) for a in ids if a in arts}
+
+    async def no_similar(*a, **k):
+        return []
+
+    monkeypatch.setattr(taste_bridge, "artist_styles", fake_styles)
+    monkeypatch.setattr(blends, "_similar_for", no_similar)
+    monkeypatch.setattr(blend_v2, "TRIAL", {a_user})
+    asyncio.run(blends.build_async(blend_id))
+    with Session(engine) as s:
+        mine = s.exec(select(Playlist).where(Playlist.owner_user_id == a_user, Playlist.source == f"blend:{blend_id}:{blend_v2.KIND}")).all()
+        theirs = s.exec(select(Playlist).where(Playlist.owner_user_id == b_user, Playlist.source == f"blend:{blend_id}:{blend_v2.KIND}")).all()
+    assert len(mine) == 1 and mine[0].title.startswith(blend_v2.TITLE)
+    assert theirs == []
