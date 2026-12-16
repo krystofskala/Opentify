@@ -92,6 +92,53 @@ def _parse(result: dict[str, Any]) -> Match | None:
     )
 
 
+_RATE = 16000  # _to_wav: mono, 16 kHz, 16 bit
+WINDOW_S = 12  # nejdelší úsek, ze kterého shazamio dělá otisk
+
+
+def windows(wav: bytes) -> list[bytes]:
+    """Výřezy nahrávky, které se zkusí postupně (SHZ1, Kryštof 16. 12.).
+
+    shazamio z delší nahrávky bere jen prostředních ~10 s; oficiální Shazam
+    zkouší čím dál delší poslech. Tady: nahrávka do 12 s celá, delší jako
+    poslední 12 s (nejnovější zvuk -- appka posílá rostoucí nahrávku),
+    pak prvních 12 s a prostředek. Stejné výřezy se nezkoušejí dvakrát.
+    """
+    pcm = _pcm(wav)
+    size = WINDOW_S * _RATE * 2
+    if pcm is None or len(pcm) <= size:
+        return [wav]
+    mid = (len(pcm) - size) // 4 * 2
+    out: list[bytes] = []
+    for start in (len(pcm) - size, 0, mid):
+        piece = _wav(pcm[start:start + size])
+        if piece not in out:
+            out.append(piece)
+    return out
+
+
+def _pcm(wav: bytes) -> bytes | None:
+    """Data z WAV od ffmpeg (do roury píše i blok LIST a velikosti 0xFFFFFFFF,
+    proto hledat blok `data` a brát všechno za ním)."""
+    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        return None
+    pos = 12
+    while pos + 8 <= len(wav):
+        tag, length = wav[pos:pos + 4], int.from_bytes(wav[pos + 4:pos + 8], "little")
+        if tag == b"data":
+            pcm = wav[pos + 8:]
+            return pcm[: len(pcm) // 2 * 2]
+        pos += 8 + length + (length & 1)
+    return None
+
+
+def _wav(pcm: bytes) -> bytes:
+    fmt = (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + _RATE.to_bytes(4, "little") \
+        + (_RATE * 2).to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+    return (b"RIFF" + (36 + len(pcm)).to_bytes(4, "little") + b"WAVE" + b"fmt " + (16).to_bytes(4, "little") + fmt
+            + b"data" + len(pcm).to_bytes(4, "little") + pcm)
+
+
 async def recognize(raw: bytes) -> Match | None:
     """`None` = zvuk v pořádku, ale Shazam skladbu nezná / neslyšel."""
     if len(raw) > MAX_UPLOAD_BYTES:
@@ -99,14 +146,20 @@ async def recognize(raw: bytes) -> Match | None:
     proxy = _proxy()
     if proxy is None:
         raise RecognizeError("rozpoznávání je vypnuté: chybí VPN proxy (SHAZAM_PROXY)")
-    from shazamio import Shazam
+    from shazamio import SearchParams, Shazam
 
     wav = await _to_wav(raw)
-    try:
-        result = await asyncio.wait_for(Shazam(language="cs-CZ", endpoint_country="CZ").recognize(data=wav, proxy=proxy), timeout=25)
-    except Exception as exc:  # noqa: BLE001 - síť/VPN/změna protokolu
-        raise RecognizeError(f"Shazam neodpověděl: {type(exc).__name__}") from exc
-    return _parse(result)
+    shazam = Shazam(language="cs-CZ", endpoint_country="CZ")
+    params = SearchParams(segment_duration_seconds=WINDOW_S)
+    for piece in windows(wav):
+        try:
+            result = await asyncio.wait_for(shazam.recognize(data=piece, proxy=proxy, options=params), timeout=25)
+        except Exception as exc:  # noqa: BLE001 - síť/VPN/změna protokolu
+            raise RecognizeError(f"Shazam neodpověděl: {type(exc).__name__}") from exc
+        match = _parse(result)
+        if match is not None:
+            return match
+    return None
 
 
 async def fetch_cover(url: str | None) -> bytes | None:
