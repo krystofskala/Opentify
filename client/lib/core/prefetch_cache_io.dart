@@ -68,3 +68,40 @@ Future<void> _prune(Directory dir, {required String keep}) async {
     }
   }
 }
+
+/// 10 minut ticha (WAV 8 kHz / 8 bit mono, ~4,8 MB) mimo složku `prefetch`
+/// (tu úklid promazává). URL pro přehrávač, `null` když zápis selže.
+Future<String?> silence() async {
+  try {
+    final base = await getTemporaryDirectory();
+    final file = File('${base.path}/ticho-10min.wav');
+    const rate = 8000;
+    const samples = rate * 600;
+    if (!file.existsSync() || file.lengthSync() != 44 + samples) {
+      final header = BytesBuilder();
+      void u32(int v) => header.add([v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff]);
+      void u16(int v) => header.add([v & 0xff, (v >> 8) & 0xff]);
+      header.add('RIFF'.codeUnits);
+      u32(36 + samples);
+      header.add('WAVEfmt '.codeUnits);
+      u32(16);
+      u16(1); // PCM
+      u16(1); // mono
+      u32(rate);
+      u32(rate); // byte rate
+      u16(1); // block align
+      u16(8); // bits per sample
+      header.add('data'.codeUnits);
+      u32(samples);
+      final tmp = File('${file.path}.part');
+      final sink = tmp.openWrite();
+      sink.add(header.takeBytes());
+      sink.add(Uint8List(samples)..fillRange(0, samples, 128)); // 8bit PCM ticho = 128
+      await sink.close();
+      await tmp.rename(file.path);
+    }
+    return file.uri.toString();
+  } catch (_) {
+    return null;
+  }
+}

@@ -16,4 +16,7 @@ class PrefetchCache {
   static Future<String?> existing(String id) => impl.existing(id);
 
   static Future<void> remove(String id) => impl.remove(id);
+
+  /// Dlouhé ticho v telefonu (`AudioPlayerController._primeNative`), `null` na webu.
+  static Future<String?> silence() => impl.silence();
 }

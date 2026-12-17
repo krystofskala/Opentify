@@ -927,6 +927,9 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
   Future<void> _configureSession() async {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      _nativeSilenceUrl ??= await PrefetchCache.silence();
+    }
   }
 
   /// Přehraje jedinou skladbu bez kontextu seznamu -- fronta má jen tenhle
@@ -2884,7 +2887,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
   /// pozdější přepnutí na skutečnou skladbu (`_startStream`) už smí hrát.
   /// Musí proběhnout synchronně v obsluze klepnutí, před prvním `await`.
   void _primeAudioElement(String recordingId) {
-    if (!kIsWeb) return;
+    if (!kIsWeb) return _primeNative(recordingId);
     final known = _ref.read(provisioningControllerProvider)[recordingId];
     if (known?.status == 'AVAILABLE' && known?.streamUrl != null) return;
     _priming = true;
@@ -2893,6 +2896,40 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
   }
 
   bool _priming = false;
+
+  /// V přehrávači je teď načtené dlouhé ticho z `_primeNative`.
+  bool _nativeSilenceOn = false;
+  String? _nativeSilenceUrl;
+
+  /// iPhone (BG1, 17. 12.): dokud se skladba stahuje do telefonu nebo ji
+  /// server teprve shání, nic nehraje -- iOS appku po odchodu (nebo na
+  /// zamčeném telefonu mezi skladbami) uspí, stahování stojí a skladba se
+  /// pustí až po otevření appky (živě: po Skyline ticho, Preoccupied hotová,
+  /// appka spala). Proto hned hrát ticho: zvuková relace běží, appka smí
+  /// žít na pozadí a skutečná skladba ticho nahradí (`_startStream`).
+  /// Hotový soubor v telefonu se pustí hned, tam ticho netřeba.
+  void _primeNative(String recordingId) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    if (_prefetched[recordingId] != null || _ref.read(offlineControllerProvider.notifier).has(recordingId)) return;
+    final url = _nativeSilenceUrl;
+    if (url == null) {
+      unawaited(PrefetchCache.silence().then((u) => _nativeSilenceUrl = u));
+      return;
+    }
+    _priming = true;
+    _nativeSilenceOn = true;
+    unawaited(_player.setAudioSource(AudioSource.uri(Uri.parse(url))).then<void>((_) {}, onError: (Object _) {}));
+    unawaited(_player.play().catchError((Object _) {}));
+  }
+
+  /// Konec čekání bez skutečné skladby (chyba): ticho z `_primeNative` zastavit,
+  /// jinak by hrálo dál a zamčená obrazovka ukazovala "hraje".
+  void _endPriming() {
+    _priming = false;
+    if (!_nativeSilenceOn) return;
+    _nativeSilenceOn = false;
+    unawaited(_player.stop().catchError((Object _) {}));
+  }
 
   /// 1 s ticha, 8 kHz / 8 bit mono WAV jako data URI (~8 kB).
   static final Uri _silenceUri = () {
@@ -3079,7 +3116,9 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
     // Web ne: tam už starou skladbu nahradilo tiché "odemknutí" přehrávače
     // (`_primeAudioElement`) a jeho pauza rozbila následné spuštění streamu
     // (přehrávač pak visel v "Načítám…").
-    if (!kIsWeb && (_player.playing || _player.processingState != ProcessingState.idle)) {
+    // iPhone s tichem z `_primeNative`: starou skladbu už nahradilo ticho,
+    // zastavení by appku nechalo na pozadí usnout.
+    if (!kIsWeb && !_nativeSilenceOn && (_player.playing || _player.processingState != ProcessingState.idle)) {
       unawaited(_player.stop());
     }
     provisioning.awaitedRecordingId = info.recordingId;
@@ -3108,7 +3147,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
       await _startFromServer(info, available: result.isAvailable);
     } else if (result != null && result.isFailed) {
       _awaitingProvisioning = false;
-      _priming = false;
+      _endPriming();
       if (_skipUnobtainable(info, result.error)) return;
       state = state.copyWith(isBuffering: false, error: result.error ?? 'obstarání skladby selhalo');
       if (info.releaseId != null) _hints.signal(Hint.albumDownload);
@@ -3184,7 +3223,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
         _provisioningSub?.close();
         _provisioningSub = null;
         _awaitingProvisioning = false;
-        _priming = false;
+        _endPriming();
         if (_skipUnobtainable(info, result.error)) return;
         state = state.copyWith(isBuffering: false, error: result.error ?? 'obstarání skladby selhalo');
         if (info.releaseId != null) _hints.signal(Hint.albumDownload);
@@ -3225,6 +3264,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
     // Zdroj se načítá -> Pauza má pauzovat, ne znovu načítat (po mikrofonu).
     _restoredIdle = false;
     _priming = false;
+    _nativeSilenceOn = false;
     _awaitingProvisioning = false;
     _warmedUpAfter = null;
     _seekTarget = null; // skok v předchozí skladbě/kapitole už neplatí
@@ -3643,7 +3683,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
       }));
       return;
     }
-    _priming = false;
+    _endPriming();
     _awaitingProvisioning = false;
     // Rádio by jinak dál tikalo/restartovalo a hrálo pod chybou.
     _stopRadio();
@@ -3798,6 +3838,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
     _provisioningSub = null;
     _awaitingProvisioning = false;
     _priming = false;
+    _nativeSilenceOn = false;
     _startPausedWhenReady = false;
     _sourceGen++;
     _resumeAt = null;
