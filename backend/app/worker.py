@@ -115,6 +115,8 @@ MAX_BACKGROUND_JOBS = int(os.environ.get("WORKER_MAX_BACKGROUND_JOBS", "2"))
 UPGRADE_DELAY_S = int(os.environ.get("PROVISIONING_UPGRADE_DELAY_S", "900"))
 # Hraje-li skladba, upgrade se odloží o tolik (viz provisioning_service.is_streaming).
 UPGRADE_POSTPONE_S = 300
+# Job na pozadí: když Soulseek do tolika sekund nezačne posílat, přidá se YouTube (BG1).
+SLSKD_PATIENCE_S = int(os.environ.get("PROVISIONING_SLSKD_PATIENCE_S", "120"))
 # Celkový strop na obstarání + kontrolu jednoho jobu -- zaseknuté vlákno
 # (yt-dlp, ffmpeg) jinak drželo slot navždy. Štědře: složka alba na
 # Soulseeku smí čekat ve frontě peeru až 20 min a kola kontroly jsou tři.
@@ -681,6 +683,20 @@ async def _acquire(
 
             if y_task is None and not s_task.done() and await r.get(escalate_key):
                 logger.info("job %s eskalován (uživatel čeká) -> přidávám YouTube", job_id)
+                y_task = asyncio.create_task(run_youtube())
+            # Pozadí (typicky další skladba fronty): Soulseek ani po
+            # SLSKD_PATIENCE_S nezačal posílat -> přidat YouTube, ať je skladba
+            # hotová, než na ni dojde (BG1, 17. 12.: Preoccupied 3,5 min nic,
+            # YouTube pak za 4 s, ale až po konci předchozí skladby). Lepší
+            # kvalita se dotáhne upgradem jako po každé výhře YouTube.
+            if (
+                y_task is None
+                and not s_task.done()
+                and not slskd_receiving
+                and not track.preferred_source  # složka alba smí čekat ve frontě peeru
+                and time.monotonic() - started >= SLSKD_PATIENCE_S
+            ):
+                logger.info("job %s: slskd do %d s nezačal posílat -> přidávám YouTube", job_id, SLSKD_PATIENCE_S)
                 y_task = asyncio.create_task(run_youtube())
 
             pending = [t for t in (s_task, y_task) if t is not None and not t.done()]
