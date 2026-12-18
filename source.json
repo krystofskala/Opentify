@@ -14,12 +14,12 @@
       "tintColor": "6B3FD6",
       "versions": [
         {
-          "version": "0.1.150",
-          "buildVersion": "150",
-          "localizedDescription": "Noční build Opentify 0.1.150.",
-          "date": "2026-12-13T14:53:25Z",
-          "size": 16740713,
-          "downloadURL": "https://github.com/krystofskala/Opentify/releases/download/ios-build-150/Opentify.ipa",
+          "version": "0.1.155",
+          "buildVersion": "155",
+          "localizedDescription": "Noční build Opentify 0.1.155.",
+          "date": "2026-12-18T07:03:21Z",
+          "size": 16744694,
+          "downloadURL": "https://github.com/krystofskala/Opentify/releases/download/ios-build-155/Opentify.ipa",
           "minOSVersion": "15.0"
         }
       ],
@@ -34,5 +34,5 @@
     }
   ],
   "news": [],
-  "opentifyCommit": "b89790ed4fd6d2dad7f5f17a28ec20c497a7b3a1"
+  "opentifyCommit": "d998e6838b817f3517d5fb18bc772f7922bb2d71"
 }
