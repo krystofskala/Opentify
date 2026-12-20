@@ -115,7 +115,7 @@ def _root_problem() -> str | None:
 # nesmí umlčet první výstrahu druhého (Revizor k OP-501).
 DISKS = {
     "houbar": ("Opentify: problém s diskem houbař", "Opentify: houbař zase v pořádku", " " + FIX),
-    "root": ("Opentify: plný systémový disk", "Opentify: systémový disk zase v pořádku", ""),
+    "root": ("Opentify: problém se systémovým diskem", "Opentify: systémový disk zase v pořádku", ""),
 }
 
 
