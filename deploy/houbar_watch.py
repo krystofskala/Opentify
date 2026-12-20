@@ -10,7 +10,9 @@ skoro 2 hodiny, než si toho někdo všiml. Oprava: na pve
 Každou minutu (opentify-houbar-watch.timer) kontroluje:
 - /mnt/houbar je připojený a zapisovatelný (rw, ne ro),
 - jádro od minula nehlásí chyby exFAT / I/O na disku,
-- jde přečíst kousek souboru z media.
+- jde přečíst kousek souboru z media,
+- systémový disk VM (/) není plný (OP-500 20. 12. 2026: log analyzeru ho
+  zaplnil na 100 %, API vracelo 500 a workery se zasekly).
 Při problému push do ntfy (NTFY_URL z /opt/opentify/.env), dokud trvá,
 připomene každou hodinu; po návratu do pořádku pošle "v pořádku".
 
@@ -34,6 +36,7 @@ MEDIA = Path(MOUNT) / "opentify" / "media"
 STATE = Path("/var/lib/houbar-watch/state.json")
 REMIND_S = 3600
 KERNEL_PATTERNS = ("exfat-fs", "i/o error", "remounting filesystem read-only", "buffer i/o error")
+ROOT_FULL_PCT = 90
 FIX = "Oprava: na pve 'qm shutdown 110 --timeout 180 && qm start 110' (ne fsck)."
 
 
@@ -93,6 +96,18 @@ def _read_problem() -> str | None:
         return f"čtení z houbaře selhalo: {e}"
 
 
+def _root_problem() -> str | None:
+    st = os.statvfs("/")
+    used = 100 - round(st.f_bavail * 100 / st.f_blocks)
+    if used < ROOT_FULL_PCT:
+        return None
+    free_gb = st.f_bavail * st.f_frsize / 1e9
+    return (
+        f"systémový disk VM je plný na {used} % (volno {free_gb:.1f} GB); "
+        "největší bývají logy kontejnerů v /var/lib/docker/containers"
+    )
+
+
 def check(dry: bool) -> int:
     try:
         state = json.loads(STATE.read_text())
@@ -100,17 +115,19 @@ def check(dry: bool) -> int:
         state = {}
     now = time.time()
     since = int(min(max(now - state.get("last_run", now - 120), 60), 900)) + 5
-    problems = [p for p in (_mount_problem(), _kernel_problem(since), _read_problem()) if p]
+    houbar = [p for p in (_mount_problem(), _kernel_problem(since), _read_problem()) if p]
+    problems = houbar + [p for p in (_root_problem(),) if p]
     was_bad = state.get("bad", False)
     if problems:
         if not was_bad or now - state.get("last_push", 0) > REMIND_S:
-            _notify("Opentify: problém s diskem houbař", "; ".join(problems) + ". " + FIX, 5, dry)
+            title = "Opentify: problém s diskem houbař" if houbar else "Opentify: plný systémový disk"
+            _notify(title, "; ".join(problems) + ". " + (FIX if houbar else ""), 5, dry)
             state["last_push"] = now
         state["bad"] = True
         state.setdefault("bad_since", now)
     elif was_bad:
         mins = round((now - state.get("bad_since", now)) / 60)
-        _notify("Opentify: houbař zase v pořádku", f"Disk čte i zapisuje, problém trval asi {mins} min.", 3, dry)
+        _notify("Opentify: disky zase v pořádku", f"Disky čtou i zapisují, problém trval asi {mins} min.", 3, dry)
         state = {}
     state["last_run"] = now
     if not dry:
