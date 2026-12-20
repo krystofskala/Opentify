@@ -97,15 +97,41 @@ def _read_problem() -> str | None:
 
 
 def _root_problem() -> str | None:
-    st = os.statvfs("/")
-    used = 100 - round(st.f_bavail * 100 / st.f_blocks)
+    try:
+        st = os.statvfs("/")
+    except OSError as e:
+        return f"místo na systémovém disku VM nejde změřit: {e}"
+    used = (st.f_blocks - st.f_bavail) * 100 / st.f_blocks
     if used < ROOT_FULL_PCT:
         return None
     free_gb = st.f_bavail * st.f_frsize / 1e9
     return (
-        f"systémový disk VM je plný na {used} % (volno {free_gb:.1f} GB); "
+        f"systémový disk VM je plný na {int(used)} % (volno {free_gb:.1f} GB); "
         "největší bývají logy kontejnerů v /var/lib/docker/containers"
     )
+
+
+# Každý disk má vlastní stav i hodinové připomínání: výstraha jednoho disku
+# nesmí umlčet první výstrahu druhého (Revizor k OP-501).
+DISKS = {
+    "houbar": ("Opentify: problém s diskem houbař", "Opentify: houbař zase v pořádku", " " + FIX),
+    "root": ("Opentify: plný systémový disk", "Opentify: systémový disk zase v pořádku", ""),
+}
+
+
+def _step(disk: str, problems: list[str], st: dict, now: float, dry: bool) -> dict:
+    bad_title, ok_title, fix = DISKS[disk]
+    if problems:
+        if not st.get("bad") or now - st.get("last_push", 0) > REMIND_S:
+            _notify(bad_title, "; ".join(problems) + "." + fix, 5, dry)
+            st["last_push"] = now
+        st["bad"] = True
+        st.setdefault("bad_since", now)
+        return st
+    if st.get("bad"):
+        mins = round((now - st.get("bad_since", now)) / 60)
+        _notify(ok_title, f"Problém trval asi {mins} min.", 3, dry)
+    return {}
 
 
 def check(dry: bool) -> int:
@@ -113,27 +139,24 @@ def check(dry: bool) -> int:
         state = json.loads(STATE.read_text())
     except (OSError, ValueError):
         state = {}
+    if "disks" not in state:  # starý tvar: stav jen pro houbaře nahoře
+        old = {k: state[k] for k in ("bad", "last_push", "bad_since") if k in state}
+        state = {"last_run": state.get("last_run"), "disks": {"houbar": old}}
     now = time.time()
-    since = int(min(max(now - state.get("last_run", now - 120), 60), 900)) + 5
-    houbar = [p for p in (_mount_problem(), _kernel_problem(since), _read_problem()) if p]
-    problems = houbar + [p for p in (_root_problem(),) if p]
-    was_bad = state.get("bad", False)
-    if problems:
-        if not was_bad or now - state.get("last_push", 0) > REMIND_S:
-            title = "Opentify: problém s diskem houbař" if houbar else "Opentify: plný systémový disk"
-            _notify(title, "; ".join(problems) + ". " + (FIX if houbar else ""), 5, dry)
-            state["last_push"] = now
-        state["bad"] = True
-        state.setdefault("bad_since", now)
-    elif was_bad:
-        mins = round((now - state.get("bad_since", now)) / 60)
-        _notify("Opentify: disky zase v pořádku", f"Disky čtou i zapisují, problém trval asi {mins} min.", 3, dry)
-        state = {}
+    since = int(min(max(now - (state.get("last_run") or now - 120), 60), 900)) + 5
+    found = {
+        "houbar": [p for p in (_mount_problem(), _kernel_problem(since), _read_problem()) if p],
+        "root": [p for p in (_root_problem(),) if p],
+    }
+    disks = state["disks"]
+    for disk, problems in found.items():
+        disks[disk] = _step(disk, problems, disks.get(disk, {}), now, dry)
     state["last_run"] = now
     if not dry:
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(json.dumps(state))
-    print("; ".join(problems) if problems else "ok")
+    allp = found["houbar"] + found["root"]
+    print("; ".join(allp) if allp else "ok")
     return 0
 
 
