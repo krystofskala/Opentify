@@ -69,3 +69,11 @@ def test_unknown_sort_is_rejected():
     finally:
         app.dependency_overrides.pop(get_current_user, None)
     assert r.status_code == 422
+
+
+def test_fold_name_extra_letters():
+    from app.db import fold_name
+
+    assert fold_name("Łona") == "lona"
+    assert fold_name("Øresund") == "oresund"
+    assert fold_name("Čechomor") == "cechomor"

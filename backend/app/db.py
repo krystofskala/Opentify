@@ -31,13 +31,17 @@ if DATABASE_URL.startswith("sqlite"):
 
     import unicodedata
 
+    _FOLD_EXTRA = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "æ": "ae", "œ": "oe", "ı": "i"})
+
     def fold_name(value):  # type: ignore[no-untyped-def]
         """SQL `fold_name(x)`: malá písmena bez diakritiky -- řazení názvů
         jako v appce (Č mezi C, ne za Z; OA1-03-3)."""
         if value is None:
             return None
         decomposed = unicodedata.normalize("NFKD", str(value).casefold())
-        return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+        plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+        # NFKD nerozloží Ł, Ø, Đ, Æ, Œ (revize OA1-OPR, nález 3: „Łona“ za Z).
+        return plain.translate(_FOLD_EXTRA)
 
     @event.listens_for(engine, "connect")
     def _sqlite_functions(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]

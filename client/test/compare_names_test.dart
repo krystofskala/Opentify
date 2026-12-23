@@ -12,4 +12,9 @@ void main() {
     expect(compareNames('abba', 'ABBA'), isNot(0));
     expect(compareNames('beatles', 'ABBA'), greaterThan(0));
   });
+
+  test('další evropská písmena jako na serveru', () {
+    expect(compareNames('Łona', 'Mika') < 0, isTrue);
+    expect(compareNames('Ñu', 'Oasis') < 0, isTrue);
+  });
 }
