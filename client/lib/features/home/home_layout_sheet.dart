@@ -16,6 +16,20 @@ import '../../widgets/state_views.dart';
 Future<void> showHomeLayoutSheet(BuildContext context, {bool spoken = false}) =>
     showGlassSheet<void>(context, builder: (_) => _HomeLayoutSheet(spoken: spoken));
 
+/// Pořadí sekcí po obnovení ze serveru tak, aby neuložené přeskládání
+/// zůstalo (OA1-02-1): známé sekce v pořadí `previous`, sekce, které
+/// přibyly (nový žánr), na své místo podle `fresh`, zmizelé vypadnou.
+List<String> keepLayoutOrder(List<String> previous, List<String> fresh) {
+  final freshSet = fresh.toSet();
+  final result = [for (final id in previous) if (freshSet.contains(id)) id];
+  final known = result.toSet();
+  for (var i = 0; i < fresh.length; i++) {
+    if (known.contains(fresh[i])) continue;
+    result.insert(i < result.length ? i : result.length, fresh[i]);
+  }
+  return result;
+}
+
 class _Entry {
   _Entry(this.id, this.title, this.visible, this.mode);
   final String id;
@@ -107,10 +121,45 @@ class _HomeLayoutSheetState extends ConsumerState<_HomeLayoutSheet> {
 
   Future<void> _editGenres() async {
     await showHomeGenresSheet(context);
-    if (mounted) {
-      setState(() => _entries = null);
-      await _load();
-    }
+    if (!mounted) return;
+    // Žánry mohly přidat nebo ubrat sekce: načíst znovu, ale neuložené
+    // přeskládání, skrytí a podobu sekcí nechat (dřív se tiše zahodily).
+    final before = _entries;
+    setState(() => _entries = null);
+    await _load();
+    final fresh = _entries;
+    if (!mounted || before == null || fresh == null) return;
+    final byId = {for (final e in fresh) e.id: e};
+    final kept = {for (final e in before) e.id: e};
+    setState(() {
+      _entries = [
+        for (final id in keepLayoutOrder([for (final e in before) e.id], [for (final e in fresh) e.id]))
+          if (kept[id] case final old?)
+            _Entry(id, byId[id]!.title, old.visible, old.mode)
+          else
+            byId[id]!,
+      ];
+    });
+  }
+
+  Future<void> _confirmReset() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Vrátit Domů do výchozího stavu?'),
+        content: const Text('Zruší se tvoje pořadí a skryté sekce. Žánry a připnuté výběry zůstanou.'),
+        actions: [
+          GlassButton(
+            label: 'Zrušit',
+            style: GlassButtonStyle.plain,
+            compact: true,
+            onPressed: () => Navigator.of(context).pop(false),
+          ),
+          GlassButton(label: 'Vrátit', destructive: true, compact: true, onPressed: () => Navigator.of(context).pop(true)),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _save(reset: true);
   }
 
   /// Chytré seznamy (Mix na teď, Před rokem, Shazam...) se připínají do
@@ -268,7 +317,7 @@ class _HomeLayoutSheetState extends ConsumerState<_HomeLayoutSheet> {
                     child: GlassButton(
                       label: 'Výchozí',
                       expand: true,
-                      onPressed: _saving || entries == null ? null : () => _save(reset: true),
+                      onPressed: _saving || entries == null ? null : _confirmReset,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
