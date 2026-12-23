@@ -56,7 +56,9 @@ class ArtistDiscographyScreen extends ConsumerStatefulWidget {
 
 class _ArtistDiscographyScreenState extends ConsumerState<ArtistDiscographyScreen> {
   late String _type = widget.initialType;
-  bool _oldestFirst = true;
+  // Od nejnovějších jako stránka interpreta (OA1-05-2); dřív se celá
+  // diskografie otevírala v 60. letech a nové album bylo na konci.
+  bool _oldestFirst = false;
 
   @override
   Widget build(BuildContext context) {
@@ -65,9 +67,10 @@ class _ArtistDiscographyScreenState extends ConsumerState<ArtistDiscographyScree
       appBar: SectionAppBar(
         discography.valueOrNull?.artist.name ?? 'Diskografie',
         actions: [
-          IconButton(
-            tooltip: _oldestFirst ? 'Od nejnovějších' : 'Od nejstarších',
-            icon: Icon(_oldestFirst ? Symbols.arrow_downward_rounded : Symbols.arrow_upward_rounded, semanticLabel: _oldestFirst ? 'Od nejnovějších' : 'Od nejstarších'),
+          // Popisek říká, jak je seřazeno teď; klepnutí obrátí směr.
+          TextButton.icon(
+            icon: const Icon(Symbols.swap_vert_rounded, size: 18),
+            label: Text(_oldestFirst ? 'Od nejstarších' : 'Od nejnovějších'),
             onPressed: () => setState(() => _oldestFirst = !_oldestFirst),
           ),
         ],
