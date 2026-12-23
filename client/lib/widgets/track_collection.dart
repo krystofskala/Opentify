@@ -178,6 +178,14 @@ String _fold(String input) {
 /// Veřejná verze pro ostatní obrazovky (autocomplete historie hledání).
 String foldForSearch(String input) => _fold(input);
 
+/// Řazení názvů pro lidi: bez ohledu na velikost písmen a diakritiku
+/// („Čechomor“ mezi C, ne za Z), shoda se rozhodne podle původního textu.
+/// Stejné pravidlo jako řazení Skladeb (OA1-03-2).
+int compareNames(String a, String b) {
+  final byFolded = _fold(a).compareTo(_fold(b));
+  return byFolded != 0 ? byFolded : a.compareTo(b);
+}
+
 /// Lišta nad seznamem skladeb: Přehrát/Zamíchat (nad aktuálně zobrazeným
 /// pořadím), filtr podle názvu/interpreta, řazení a přepnutí do výběru.
 /// Ve výběrovém režimu nahradí sama sebe lištou hromadných akcí.

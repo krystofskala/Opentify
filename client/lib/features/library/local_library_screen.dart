@@ -535,7 +535,7 @@ final _completeAlbumsOnlyProvider = StateProvider<bool>((ref) => false);
 /// Novější první; bez data na konec.
 int _byAddedDesc(String? a, String? b) => (b ?? '').compareTo(a ?? '');
 
-int _byName(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
+int _byName(String a, String b) => compareNames(a, b);
 
 class _SortButton extends ConsumerWidget {
   const _SortButton({required this.tab, required this.options, this.labelOverrides = const {}});
