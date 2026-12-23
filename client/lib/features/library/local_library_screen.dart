@@ -372,7 +372,10 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
         builder: (context, _) {
           final liked = ref.watch(likedSongsControllerProvider).valueOrNull ?? const <String>{};
           // Server už seřadil a vyfiltroval (OA1-03-3); stránkuje se vždy.
-          final visible = _collection.apply(_items);
+          // Oblíbené i tady, ať skladba po odebrání srdíčka zmizí hned
+          // (revize OA1-OPR, nález 2).
+          final applied = _collection.apply(_items);
+          final visible = _likedOnly ? [for (final r in applied) if (liked.contains(r.id)) r] : applied;
           final hasMore = _items.length < _total;
           return CustomScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
