@@ -304,20 +304,6 @@ class _ArtistBody extends ConsumerWidget {
                 const SliverToBoxAdapter(child: SectionHeader('Populární vydání')),
                 SliverToBoxAdapter(child: _ReleaseRail(releases: popularReleases, artistName: artist.name)),
               ],
-              SliverToBoxAdapter(
-                child: bio.maybeWhen(
-                  // Kapely člověka / členové kapely napřed, pak podobní.
-                  data: (data) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _RelatedArtistsSection(artists: data.bands, title: 'Kapely a projekty'),
-                      _RelatedArtistsSection(artists: data.members, title: 'Členové'),
-                      _RelatedArtistsSection(artists: data.relatedArtists),
-                    ],
-                  ),
-                  orElse: () => const SizedBox.shrink(),
-                ),
-              ),
               if (grouped.isEmpty)
                 const SliverToBoxAdapter(
                   child: EmptyState(compact: true, message: 'Pro tohoto interpreta zatím nemáme žádná vydání.'),
@@ -333,6 +319,22 @@ class _ArtistBody extends ConsumerWidget {
                   ),
                   SliverToBoxAdapter(child: _ReleaseRail(releases: entry.value, artistName: artist.name)),
                 ],
+              SliverToBoxAdapter(
+                child: bio.maybeWhen(
+                  // Až pod diskografií (OA1-05-1, jako Spotify): kdo přišel pro
+                  // album, nemusí přes tři řady cizích interpretů. Kapely
+                  // člověka / členové kapely napřed, pak podobní.
+                  data: (data) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _RelatedArtistsSection(artists: data.bands, title: 'Kapely a projekty'),
+                      _RelatedArtistsSection(artists: data.members, title: 'Členové'),
+                      _RelatedArtistsSection(artists: data.relatedArtists),
+                    ],
+                  ),
+                  orElse: () => const SizedBox.shrink(),
+                ),
+              ),
               // Vrácené id (ne to z adresy) -- Deezer duplikát se na serveru
               // slučuje do kanonického interpreta s MBID.
               SliverToBoxAdapter(child: _RaritiesSection(artistId: artist.id, artistName: artist.name)),
