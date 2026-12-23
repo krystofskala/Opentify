@@ -214,6 +214,8 @@ def scan_status(_current: tuple[str, str] = Depends(get_current_user)):
 def local_tracks(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    sort: str = Query(default="added", pattern="^(added|title|artist|duration)$"),
+    liked: bool = Query(default=False),
     session: Session = Depends(get_session),
     current: tuple[str, str] = Depends(get_current_user),
 ):
@@ -223,17 +225,35 @@ def local_tracks(
     `source_provider in (local, musicbrainz-local)`, takže stažené/obstarané
     skladby v knihovně nikdy neskončily, i když je appka měla reálně na
     disku a šly rovnou přehrát -- odsud "proč to nemám v knihovně"."""
-    total = session.exec(select(func.count()).select_from(MediaAsset).where(_in_library(current[0]))).one()
+    # `sort` a `liked` (OA1-03-1/03-3): řazení a filtr Oblíbené dělá
+    # server po stránkách -- appka kvůli nim dřív stahovala celou knihovnu
+    # po 500. Bez parametrů beze změny (starší appky v rodině).
+    where = [_in_library(current[0])]
+    if liked:
+        where.append(
+            MediaAsset.recording_id.in_(  # type: ignore[attr-defined]
+                select(PlaylistItem.recording_id)
+                .join(Playlist, Playlist.id == PlaylistItem.playlist_id)
+                .where(Playlist.owner_user_id == current[0], Playlist.source == LIKED_SONGS_SOURCE)
+            )
+        )
+    total = session.exec(select(func.count()).select_from(MediaAsset).where(*where)).one()
     # Jeden dotaz (asset + nahrávka + interpret) místo tří na každý řádek.
-    added_at, entry, liked = _added_at(current[0])
+    added_at, entry, liked_q = _added_at(current[0])
+    order = {
+        "added": [added_at.desc()],
+        "title": [func.fold_name(Recording.title), Recording.title],
+        "artist": [func.fold_name(func.coalesce(Artist.name, "")), func.fold_name(Recording.title)],
+        "duration": [func.coalesce(Recording.duration_ms, 0)],
+    }[sort]
     rows = session.exec(
         select(Recording, Artist.name)
         .join(MediaAsset, MediaAsset.recording_id == Recording.id)
         .outerjoin(Artist, Artist.id == Recording.artist_id)
         .outerjoin(entry, entry.c.rid == Recording.id)
-        .outerjoin(liked, liked.c.rid == Recording.id)
-        .where(_in_library(current[0]))
-        .order_by(added_at.desc())
+        .outerjoin(liked_q, liked_q.c.rid == Recording.id)
+        .where(*where)
+        .order_by(*order, Recording.id)
         .offset(offset)
         .limit(limit)
     ).all()

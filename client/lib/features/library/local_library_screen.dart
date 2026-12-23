@@ -45,7 +45,6 @@ import '../../state/liked_songs_controller.dart';
 import '../../widgets/edge_fade_scroll.dart';
 
 const _pageSize = 100;
-const _fullLoadPageSize = 500;
 const _librarySourceLabel = 'Knihovna';
 
 // `libraryRevisionProvider` -- po "Odebrat z knihovny" se přenačtou samy.
@@ -207,10 +206,11 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
   int _total = 0;
   bool _loading = false;
 
-  /// Právě běžící `_loadMore` -- `_loadAll` na něj počká místo toho, aby
-  /// skončil (jinak "Načítám celou knihovnu…" viselo navždy).
+  /// Právě běžící `_loadMore` (další stránka se nespustí dvakrát).
   Future<void>? _inFlight;
-  bool _loadingAll = false;
+
+  /// Řazení, se kterým se načetly `_items` (server řadí po stránkách).
+  TrackSort _serverSort = TrackSort.original;
   bool _initialLoadDone = false;
   Object? _error;
   ViewMode _viewMode = ViewMode.list;
@@ -232,11 +232,18 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     super.dispose();
   }
 
-  // Filtr/řazení nad jen první načtenou stránkou by lhal ("nic nenalezeno",
-  // i když skladba v knihovně je) -- jakmile je aktivní, dotáhne se zbytek.
+  // Řazení a Oblíbené dělá server po stránkách (OA1-03-3): dřív se kvůli
+  // nim po 500 stahovala celá knihovna.
   void _onCollectionChanged() {
-    if (_collection.isModified && _items.length < _total) _loadAll();
+    if (_collection.sort != _serverSort) _reload();
   }
+
+  static String _sortParam(TrackSort sort) => switch (sort) {
+        TrackSort.original => 'added',
+        TrackSort.title => 'title',
+        TrackSort.artist => 'artist',
+        TrackSort.duration => 'duration',
+      };
 
   /// Roste s každým `_refresh` -- stránka z načítání, které běželo před
   /// obnovou, se zahodí (jinak se do vyčištěného seznamu přidala stará data).
@@ -253,7 +260,9 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     final gen = _generation;
     setState(() => _loading = true);
     try {
-      final page = await ref.read(libraryRepositoryProvider).localTracks(limit: pageSize, offset: _items.length);
+      final page = await ref
+          .read(libraryRepositoryProvider)
+          .localTracks(limit: pageSize, offset: _items.length, sort: _sortParam(_serverSort), liked: _likedOnly);
       if (!mounted || gen != _generation) return;
       setState(() {
         _items.addAll(page.items);
@@ -272,25 +281,18 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     }
   }
 
-  Future<void> _loadAll() async {
-    if (_loadingAll) return;
-    _loadingAll = true;
-    final gen = _generation;
-    try {
-      // Rozběhnuté stránkování nejdřív doběhne, ať se nepočítá jako "nic nepřibylo".
-      if (_loading) await _inFlight;
-      while (mounted && gen == _generation && _items.length < _total && _error == null) {
-        final before = _items.length;
-        await _loadMore(pageSize: _fullLoadPageSize);
-        if (_items.length == before) break;
-      }
-    } finally {
-      _loadingAll = false;
-    }
+  /// Nové řazení / Oblíbené: načíst od začátku, lišta a filtr zůstanou.
+  Future<void> _reload() async {
+    _generation++;
+    setState(() {
+      _serverSort = _collection.sort;
+      _loading = false;
+      _items = [];
+      _total = 0;
+      _error = null;
+    });
+    await _loadMore();
   }
-
-  /// Načítá se celá knihovna (filtr/řazení/Oblíbené) a ještě není hotová.
-  bool get _needsAll => (_collection.isModified || _likedOnly) && _items.length < _total;
 
   Future<void> _refresh() async {
     _generation++;
@@ -314,7 +316,9 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     if (_error != null && _items.isEmpty) {
       return ErrorState(message: 'Knihovnu se nepodařilo načíst.', error: _error, onRetry: _refresh);
     }
-    if (_items.isEmpty) {
+    // Při novém řazení / filtru Oblíbené je seznam chvíli prázdný -- to
+    // není prázdná knihovna.
+    if (_items.isEmpty && !_loading && !_likedOnly && _total == 0 && _serverSort == TrackSort.original) {
       return const EmptyState(
         icon: Symbols.library_music_rounded,
         message: 'Zatím žádné skladby – najdi si něco v Hledání a přidej do knihovny '
@@ -328,9 +332,9 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
         listenable: _collection,
         builder: (context, _) {
           final liked = ref.watch(likedSongsControllerProvider).valueOrNull ?? const <String>{};
-          final applied = _collection.apply(_items);
-          final visible = _likedOnly ? [for (final r in applied) if (liked.contains(r.id)) r] : applied;
-          final hasMore = !_collection.isModified && !_likedOnly && _items.length < _total;
+          // Server už seřadil a vyfiltroval (OA1-03-3); stránkuje se vždy.
+          final visible = _collection.apply(_items);
+          final hasMore = _items.length < _total;
           return CustomScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
@@ -354,11 +358,11 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
                   // Počet + filtr "Oblíbené" (na liště nad tím už není místo).
                   child: Row(
                     children: [
-                      // Dotažení celé knihovny selhalo -- jinak by "Načítám…" viselo.
-                      if (_needsAll && _error != null) ...[
+                      // Další stránka se nenačetla.
+                      if (_error != null && _items.isNotEmpty) ...[
                         Expanded(
                           child: Text(
-                            'Celou knihovnu se nepodařilo načíst (${_items.length}/$_total).',
+                            'Další skladby se nepodařilo načíst (${_items.length}/$_total).',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall
@@ -372,19 +376,17 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
                           compact: true,
                           onPressed: () {
                             setState(() => _error = null);
-                            _loadAll();
+                            _loadMore();
                           },
                         ),
                       ] else
                         Expanded(
                           child: Text(
-                            _needsAll
-                                ? 'Načítám celou knihovnu… ${_items.length}/$_total'
-                                : _likedOnly
-                                    ? '${songsCount(visible.length)} se srdíčkem'
-                                        // Oblíbené (playlist) počítá i nestažené -- ať čísla nevypadají rozbitě.
-                                        '${!_collection.isModified && liked.length > visible.length ? ' · ${liked.length - visible.length} ještě nestažené' : ''}'
-                                    : songsCount(_total),
+                            _likedOnly
+                                ? '${songsCount(_total)} se srdíčkem'
+                                    // Oblíbené (playlist) počítá i nestažené -- ať čísla nevypadají rozbitě.
+                                    '${liked.length > _total ? ' · ${liked.length - _total} ještě nestažené' : ''}'
+                                : songsCount(_total),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -397,8 +399,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
                         selected: _likedOnly,
                         onSelected: (on) {
                           setState(() => _likedOnly = on);
-                          // Filtr nad celou knihovnou, ne jen první stránkou.
-                          if (on && _items.length < _total) _loadAll();
+                          _reload();
                         },
                       ),
                     ],
@@ -407,7 +408,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
               ),
               // Prázdno jen zatím (zbytek knihovny se dotahuje) -- skeleton,
               // ne "Zatím žádné oblíbené".
-              if (visible.isEmpty && _needsAll && _error == null)
+              if (visible.isEmpty && _loading && _error == null)
                 const SliverToBoxAdapter(child: SkeletonTrackList())
               else if (visible.isEmpty)
                 SliverToBoxAdapter(

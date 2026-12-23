@@ -29,6 +29,20 @@ def use_env_busy_timeout() -> None:
 if DATABASE_URL.startswith("sqlite"):
     from sqlalchemy import event
 
+    import unicodedata
+
+    def fold_name(value):  # type: ignore[no-untyped-def]
+        """SQL `fold_name(x)`: malá písmena bez diakritiky -- řazení názvů
+        jako v appce (Č mezi C, ne za Z; OA1-03-3)."""
+        if value is None:
+            return None
+        decomposed = unicodedata.normalize("NFKD", str(value).casefold())
+        return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_functions(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
+        dbapi_conn.create_function("fold_name", 1, fold_name, deterministic=True)
+
     @event.listens_for(engine, "connect")
     def _sqlite_pragmas(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
         # WAL: čtení neblokuje zápis (dřív "database is locked" při souběhu

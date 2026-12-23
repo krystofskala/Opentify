@@ -322,8 +322,16 @@ class LibraryRepository {
 
   /// Naskenované lokální soubory (`POST /library/scan`) -- vždy `available`,
   /// takže je jde v klientu rovnou přehrát bez obstarávání.
-  Future<LocalTracksPage> localTracks({int limit = 100, int offset = 0}) async {
-    final json = await _api.getJson('/library/local-tracks', query: {'limit': '$limit', 'offset': '$offset'});
+  /// `sort` (added / title / artist / duration) a `liked` řadí a filtrují na
+  /// serveru po stránkách (OA1-03-3) -- dřív se kvůli nim stahovala celá
+  /// knihovna.
+  Future<LocalTracksPage> localTracks({int limit = 100, int offset = 0, String sort = 'added', bool liked = false}) async {
+    final json = await _api.getJson('/library/local-tracks', query: {
+      'limit': '$limit',
+      'offset': '$offset',
+      if (sort != 'added') 'sort': sort,
+      if (liked) 'liked': 'true',
+    });
     return LocalTracksPage.fromJson(json);
   }
 
