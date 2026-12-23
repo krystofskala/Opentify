@@ -118,6 +118,9 @@ class _LocalLibraryScreenState extends ConsumerState<LocalLibraryScreen> {
     final offline = ref.watch(libraryScopeProvider) == LibraryScope.offline;
     return DefaultTabController(
       length: 4,
+      // Naposledy otevřená záložka (OA1-01-1): kdo chodí do Playlistů pro
+      // Oblíbené, nemusí pokaždé přes Skladby.
+      initialIndex: ref.read(_libraryTabProvider),
       child: Scaffold(
         appBar: SectionAppBar(
           'Knihovna',
@@ -1031,18 +1034,50 @@ class _PlaylistsTab extends ConsumerWidget {
 
 /// Taby Knihovny jako segmentový ovladač napojený na `DefaultTabController`
 /// (obsah zůstává `TabBarView` -- swipe mezi taby funguje dál).
-class _LibraryTabSegments extends StatelessWidget {
+class _LibraryTabSegments extends ConsumerStatefulWidget {
   const _LibraryTabSegments();
 
   static const _labels = ['Skladby', 'Alba', 'Interpreti', 'Playlisty'];
 
   @override
+  ConsumerState<_LibraryTabSegments> createState() => _LibraryTabSegmentsState();
+}
+
+class _LibraryTabSegmentsState extends ConsumerState<_LibraryTabSegments> {
+  TabController? _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = DefaultTabController.of(context);
+    if (identical(controller, _controller)) return;
+    _controller?.removeListener(_remember);
+    _controller = controller..addListener(_remember);
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_remember);
+    super.dispose();
+  }
+
+  void _remember() {
+    final c = _controller;
+    if (c != null && !c.indexIsChanging) ref.read(_libraryTabProvider.notifier).set(c.index);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final controller = DefaultTabController.of(context);
+    // Uložená záložka se načte až po prvním otevření Knihovny po startu.
+    ref.listen<int>(_libraryTabProvider, (_, index) {
+      if (controller.index != index && !controller.indexIsChanging) controller.index = index;
+    });
+    const labels = _LibraryTabSegments._labels;
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) => GlassSegmentedControl<int>(
-        segments: [for (var i = 0; i < _labels.length; i++) GlassSegment(value: i, label: _labels[i])],
+        segments: [for (var i = 0; i < labels.length; i++) GlassSegment(value: i, label: labels[i])],
         selected: controller.index,
         onChanged: controller.animateTo,
       ),
@@ -1136,3 +1171,32 @@ class _PlaylistGridController extends StateNotifier<bool> {
 }
 
 final _playlistGridProvider = StateNotifierProvider<_PlaylistGridController, bool>((ref) => _PlaylistGridController());
+
+/// Knihovna: naposledy otevřená záložka (Skladby / Alba / Interpreti /
+/// Playlisty), pamatuje se v zařízení (OA1-01-1).
+class _LibraryTabController extends StateNotifier<int> {
+  _LibraryTabController() : super(0) {
+    _load();
+  }
+
+  static const _prefKey = 'library.tab';
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(_prefKey);
+      if (saved != null && saved >= 0 && saved < 4 && mounted) state = saved;
+    } catch (_) {}
+  }
+
+  Future<void> set(int index) async {
+    if (index == state) return;
+    state = index;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_prefKey, index);
+    } catch (_) {}
+  }
+}
+
+final _libraryTabProvider = StateNotifierProvider<_LibraryTabController, int>((ref) => _LibraryTabController());
