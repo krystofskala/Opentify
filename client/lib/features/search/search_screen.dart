@@ -312,7 +312,9 @@ class _SearchField extends ConsumerWidget {
         fieldViewBuilder: (context, textController, fieldFocus, onFieldSubmitted) => GlassSearchField(
           controller: textController,
           focusNode: fieldFocus,
-          autofocus: true,
+          // Klávesnice až po klepnutí do pole (OA1-04-2): kdo jde jen
+          // procházet žánry a nálady, ji přes půl displeje nechce.
+          autofocus: false,
           hintText: 'Interpret, album nebo skladba…',
           onChanged: onChanged,
           onSubmitted: onSubmitted,
@@ -404,11 +406,15 @@ class _AllResults extends ConsumerWidget {
     final albums = ref.watch(searchSectionProvider((query: query, type: 'release', limit: _previewLimit)));
     void show(SearchFilter f) => ref.read(searchFilterProvider.notifier).state = f;
 
-    final playlists = ref.watch(searchPlaylistsProvider(query));
-    final allEmpty = [tracks, artists, albums].every((v) => v.hasValue && v.value!.isEmpty) &&
-        playlists.hasValue &&
-        playlists.value!.isEmpty &&
-        (ref.watch(soundcloudSearchProvider(query)).valueOrNull?.isEmpty ?? !ref.watch(soundcloudSearchProvider(query)).isLoading);
+    // Vedlejší zdroje (playlisty, SoundCloud, díla, spolupráce) až po
+    // hlavních třech (OA1-04-2): dřív šlo najednou až 8 dotazů.
+    final mainDone = [tracks, artists, albums].every((v) => !v.isLoading);
+    final mainEmpty = [tracks, artists, albums].every((v) => v.hasValue && v.value!.isEmpty);
+    final allEmpty = mainDone &&
+        mainEmpty &&
+        (ref.watch(searchPlaylistsProvider(query)).valueOrNull?.isEmpty ?? false) &&
+        (ref.watch(soundcloudSearchProvider(query)).valueOrNull?.isEmpty ??
+            !ref.watch(soundcloudSearchProvider(query)).isLoading);
     final allError = [tracks, artists, albums].every((v) => v.hasError);
     if (allEmpty) {
       return EmptyState(icon: Symbols.search_off_rounded, message: 'Pro „$query“ nic nenalezeno.');
@@ -425,6 +431,43 @@ class _AllResults extends ConsumerWidget {
     }
 
     final corrected = ref.watch(searchCorrectionProvider(query));
+    final tracksSection = _Section(
+      title: 'Skladby',
+      value: tracks,
+      onSeeAll: () => show(SearchFilter.tracks),
+      shown: 5,
+      loading: const SkeletonTrackList(count: 4),
+      builder: (items) {
+        final recordings = items.map((i) => i.toRecordingModel()).toList();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: Column(
+            children: [
+              for (final r in recordings.take(5)) TrackTile(recording: r, sourceLabel: _searchSourceLabel),
+            ],
+          ),
+        );
+      },
+    );
+    final artistSection = _Section(
+      title: 'Interpreti',
+      value: artists,
+      onSeeAll: () => show(SearchFilter.artists),
+      loading: const SkeletonCardRail(height: 180, cardWidth: 130, circle: true),
+      builder: (items) => _Rail(height: 180, children: [for (final a in items) _ArtistCard(item: a)]),
+    );
+    final albumsSection = _Section(
+      title: 'Alba',
+      value: albums,
+      onSeeAll: () => show(SearchFilter.albums),
+      loading: const SkeletonCardRail(height: 190, cardWidth: 140),
+      builder: (items) => _Rail(height: 190, width: 140, children: [for (final a in items) _ReleaseCard(item: a)]),
+    );
+    final best = bestMatch(
+      query,
+      artists.valueOrNull?.firstOrNull?.title,
+      albums.valueOrNull?.firstOrNull?.title,
+    );
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.only(bottom: AppSpacing.lg + navBottomInset(context)),
@@ -437,48 +480,35 @@ class _AllResults extends ConsumerWidget {
                 const TextSpan(text: 'Výsledky pro '),
                 TextSpan(text: '„$corrected“', style: const TextStyle(fontWeight: FontWeight.w700)),
               ]),
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ),
         _GenreChips(query: query),
-        _CollabSection(query: query),
-        _Section(
-          title: 'Skladby',
-          value: tracks,
-          onSeeAll: () => show(SearchFilter.tracks),
-          shown: 5,
-          loading: const SkeletonTrackList(count: 4),
-          builder: (items) {
-            final recordings = items.map((i) => i.toRecordingModel()).toList();
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-              child: Column(
-                children: [
-                  for (final r in recordings.take(5))
-                    TrackTile(recording: r, sourceLabel: _searchSourceLabel),
-                ],
-              ),
-            );
-          },
-        ),
-        _Section(
-          title: 'Interpreti',
-          value: artists,
-          onSeeAll: () => show(SearchFilter.artists),
-          loading: const SkeletonCardRail(height: 180, cardWidth: 130, circle: true),
-          builder: (items) => _Rail(height: 180, children: [for (final a in items) _ArtistCard(item: a)]),
-        ),
-        _Section(
-          title: 'Alba',
-          value: albums,
-          onSeeAll: () => show(SearchFilter.albums),
-          loading: const SkeletonCardRail(height: 190, cardWidth: 140),
-          builder: (items) => _Rail(height: 190, width: 140, children: [for (final a in items) _ReleaseCard(item: a)]),
-        ),
+        if (mainDone) _CollabSection(query: query),
+        // Nejlepší výsledek nahoře (OA1-04-1): když jméno interpreta nebo
+        // název alba odpovídá dotazu, jde jeho řada nad Skladby.
+        if (best == SearchBest.artist) ...[
+          artistSection,
+          tracksSection,
+          albumsSection
+        ] else if (best == SearchBest.album) ...[
+          albumsSection,
+          tracksSection,
+          artistSection
+        ] else ...[
+          tracksSection,
+          artistSection,
+          albumsSection
+        ],
         _VersionsSection(query: query),
-        _WorksSection(query: query),
-        _PlaylistsSection(query: query),
-        _SoundcloudSection(query: query),
+        if (mainDone) ...[
+          _WorksSection(query: query),
+          _PlaylistsSection(query: query),
+          _SoundcloudSection(query: query),
+        ],
       ],
     );
   }
@@ -692,7 +722,6 @@ class _FilteredResults extends ConsumerWidget {
   }
 }
 
-
 /// Žánry a styly k dotazu ("blues" -> Blues, Chicago Blues, Delta Blues...).
 final searchTagsProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, query) async {
   final json = await ref.watch(apiClientProvider).getJson('/browse/search-tags', query: {'q': query});
@@ -773,8 +802,7 @@ class _CollabSection extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
             child: Column(
               children: [
-                for (final r in recordings.take(6))
-                  TrackTile(recording: r, sourceLabel: 'Spolupráce · $names'),
+                for (final r in recordings.take(6)) TrackTile(recording: r, sourceLabel: 'Spolupráce · $names'),
               ],
             ),
           ),
@@ -795,8 +823,9 @@ class _VersionsSection extends ConsumerWidget {
     final versions = ref.watch(collabSearchProvider(query)).valueOrNull?['versions'] as Map<String, dynamic>?;
     if (versions == null) return const SizedBox.shrink();
     final shownAbove = {
-      for (final i in ref.watch(searchSectionProvider((query: query, type: 'recording', limit: _previewLimit))).valueOrNull ??
-          const <SearchResultItem>[])
+      for (final i
+          in ref.watch(searchSectionProvider((query: query, type: 'recording', limit: _previewLimit))).valueOrNull ??
+              const <SearchResultItem>[])
         i.id,
     }.take(5).toSet();
     final recordings = [
@@ -813,8 +842,7 @@ class _VersionsSection extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
           child: Column(
             children: [
-              for (final r in recordings)
-                TrackTile(recording: r, sourceLabel: 'Verze s $artist'),
+              for (final r in recordings) TrackTile(recording: r, sourceLabel: 'Verze s $artist'),
             ],
           ),
         ),
@@ -895,8 +923,7 @@ class _SoundcloudSectionState extends ConsumerState<_SoundcloudSection> {
                   padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
                   child: Column(
                     children: [
-                      for (final r in _all ? items : items.take(5))
-                        TrackTile(recording: r, sourceLabel: 'SoundCloud'),
+                      for (final r in _all ? items : items.take(5)) TrackTile(recording: r, sourceLabel: 'SoundCloud'),
                     ],
                   ),
                 ),
@@ -909,4 +936,16 @@ class _SoundcloudSectionState extends ConsumerState<_SoundcloudSection> {
       error: (_, __) => const SizedBox.shrink(),
     );
   }
+}
+
+enum SearchBest { none, artist, album }
+
+/// Který výsledek patří nahoru (OA1-04-1): interpret, když jeho jméno
+/// odpovídá dotazu (bez diakritiky a velikosti písmen), jinak album.
+SearchBest bestMatch(String query, String? artist, String? album) {
+  final q = foldForSearch(query.trim());
+  if (q.isEmpty) return SearchBest.none;
+  if (artist != null && foldForSearch(artist) == q) return SearchBest.artist;
+  if (album != null && foldForSearch(album) == q) return SearchBest.album;
+  return SearchBest.none;
 }
