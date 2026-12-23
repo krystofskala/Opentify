@@ -1365,6 +1365,20 @@ async def build_discover_weekly() -> int:
     done = _already_built("personal:discover-weekly", week)
     if done is not None:
         return done
+    from app.home import objevy_v2
+
+    if g.home_user() in objevy_v2.LIVE:
+        # Objevy v2 ze stejného základu jako Denní mixy v2 (OBJ1, Kryštof
+        # 23. 12.: „nejsou vsechny ty playlisty takhle dotazene … jako daily
+        # mixy“); když selžou nebo postaví málo, postaví se staré.
+        try:
+            n = await objevy_v2.build(g.home_user(), week)
+        except Exception:  # noqa: BLE001
+            logger.exception("objevy týdne v2 selhaly, stavím staré")
+            n = 0
+        if n:
+            g._save_snapshot("personal:discover-weekly", {"stamp": week, "count": n})
+            return n
     taste = await asyncio.to_thread(load_taste, g.home_user())
     if not any(w > 0 for w in taste.artist_weight.values()):
         # Profil bez poslechů -- Objevy nemají z čeho vzniknout. Dřív to
