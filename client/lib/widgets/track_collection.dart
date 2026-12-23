@@ -28,19 +28,28 @@ const _sortLabels = {
 /// implementace nad naším `RecordingModel`. Stav drží obrazovka (jeden
 /// controller na seznam), `TrackCollectionToolbar` ho jen zobrazuje/mění.
 class TrackCollectionController extends ChangeNotifier {
+  /// `sortsOnServer`: seznam už seřadil server (Skladby v Knihovně,
+  /// OA1-03-1) -- `apply` jen filtruje, řazení a směr nemění.
+  TrackCollectionController({this.sortsOnServer = false});
+
+  final bool sortsOnServer;
   String _query = '';
   TrackSort _sort = TrackSort.original;
+  bool _reversed = false;
   bool _selecting = false;
   final Set<String> _selected = {};
 
   String get query => _query;
   TrackSort get sort => _sort;
+
+  /// Opačný směr řazení (OA1-03-2): Z–A, nejdelší, nejstarší přidané.
+  bool get reversed => _reversed;
   bool get selecting => _selecting;
   Set<String> get selected => Set.unmodifiable(_selected);
 
   /// `true`, když zobrazený seznam není původní pořadí -- např. ruční
   /// přeskládání playlistu dává smysl jen nad nefiltrovaným originálem.
-  bool get isModified => _query.isNotEmpty || _sort != TrackSort.original;
+  bool get isModified => _query.isNotEmpty || _sort != TrackSort.original || _reversed;
 
   set query(String value) {
     if (value == _query) return;
@@ -51,6 +60,12 @@ class TrackCollectionController extends ChangeNotifier {
   set sort(TrackSort value) {
     if (value == _sort) return;
     _sort = value;
+    notifyListeners();
+  }
+
+  set reversed(bool value) {
+    if (value == _reversed) return;
+    _reversed = value;
     notifyListeners();
   }
 
@@ -108,13 +123,18 @@ class TrackCollectionController extends ChangeNotifier {
   int _lastLength = -1;
   String? _lastQuery;
   TrackSort? _lastSort;
+  bool? _lastReversed;
   List<RecordingModel> _lastResult = const [];
   final Map<String, String> _foldCache = {};
 
   String _folded(String text) => _foldCache[text] ??= _fold(text);
 
   List<RecordingModel> apply(List<RecordingModel> items) {
-    if (identical(items, _lastInput) && items.length == _lastLength && _query == _lastQuery && _sort == _lastSort) {
+    if (identical(items, _lastInput) &&
+        items.length == _lastLength &&
+        _query == _lastQuery &&
+        _sort == _lastSort &&
+        _reversed == _lastReversed) {
       return _lastResult;
     }
     if (_foldCache.length > 20000) _foldCache.clear();
@@ -122,7 +142,7 @@ class TrackCollectionController extends ChangeNotifier {
     var result = q.isEmpty
         ? List.of(items)
         : items.where((r) => _folded(r.title).contains(q) || _folded(r.artistName ?? '').contains(q)).toList();
-    switch (_sort) {
+    switch (sortsOnServer ? TrackSort.original : _sort) {
       case TrackSort.original:
         break;
       case TrackSort.title:
@@ -135,7 +155,9 @@ class TrackCollectionController extends ChangeNotifier {
     _lastInput = items;
     _lastLength = items.length;
     _lastQuery = _query;
+    if (_reversed && !sortsOnServer) result = result.reversed.toList();
     _lastSort = _sort;
+    _lastReversed = _reversed;
     _lastResult = result;
     return result;
   }
@@ -202,7 +224,15 @@ class TrackCollectionToolbar extends ConsumerStatefulWidget {
     this.removeLabel = 'Odebrat',
     this.trailing,
     this.showFilter = true,
+    this.originalSortLabel,
+    this.showDirection = false,
   });
+
+  /// Jak se jmenuje výchozí pořadí (v Knihovně „Datum přidání“, jinde „Pořadí“).
+  final String? originalSortLabel;
+
+  /// Tlačítko ↑/↓ pro obrácení směru řazení (OA1-03-2).
+  final bool showDirection;
 
   final TrackCollectionController controller;
   final List<RecordingModel> allTracks;
@@ -372,7 +402,22 @@ class _TrackCollectionToolbarState extends ConsumerState<TrackCollectionToolbar>
                   ),
                 ),
               const SizedBox(width: AppSpacing.xs),
-              SortButton<TrackSort>(value: c.sort, labels: _sortLabels, onChanged: (value) => c.sort = value),
+              SortButton<TrackSort>(
+                value: c.sort,
+                labels: widget.originalSortLabel == null
+                    ? _sortLabels
+                    : {..._sortLabels, TrackSort.original: widget.originalSortLabel!},
+                onChanged: (value) => c.sort = value,
+              ),
+              if (widget.showDirection)
+                IconButton(
+                  icon: Icon(
+                    c.reversed ? Symbols.arrow_upward_rounded : Symbols.arrow_downward_rounded,
+                    semanticLabel: 'Obrátit pořadí',
+                  ),
+                  tooltip: c.reversed ? 'Opačné pořadí (klepnutím vrátit)' : 'Obrátit pořadí',
+                  onPressed: () => c.reversed = !c.reversed,
+                ),
               IconButton(
                 icon: const Icon(Symbols.checklist_rounded, semanticLabel: 'Vybrat více'),
                 tooltip: 'Vybrat více',

@@ -216,6 +216,7 @@ def local_tracks(
     offset: int = Query(default=0, ge=0),
     sort: str = Query(default="added", pattern="^(added|title|artist|duration)$"),
     liked: bool = Query(default=False),
+    reverse: bool = Query(default=False),
     session: Session = Depends(get_session),
     current: tuple[str, str] = Depends(get_current_user),
 ):
@@ -240,12 +241,16 @@ def local_tracks(
     total = session.exec(select(func.count()).select_from(MediaAsset).where(*where)).one()
     # Jeden dotaz (asset + nahrávka + interpret) místo tří na každý řádek.
     added_at, entry, liked_q = _added_at(current[0])
-    order = {
-        "added": [added_at.desc()],
+    keys = {
+        "added": [added_at],
         "title": [func.fold_name(Recording.title), Recording.title],
         "artist": [func.fold_name(func.coalesce(Artist.name, "")), func.fold_name(Recording.title)],
         "duration": [func.coalesce(Recording.duration_ms, 0)],
     }[sort]
+    # Výchozí směr: přidané od nejnovějších, ostatní vzestupně. `reverse`
+    # (OA1-03-2) ho obrátí (nejstarší přidané, Z–A, nejdelší).
+    descending = (sort == "added") != reverse
+    order = [k.desc() if descending else k.asc() for k in keys]
     rows = session.exec(
         select(Recording, Artist.name)
         .join(MediaAsset, MediaAsset.recording_id == Recording.id)

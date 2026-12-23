@@ -202,7 +202,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
   // kešuje podle identity+délky a stejně dlouhý obnovený seznam by ukázal
   // starý výsledek.
   List<RecordingModel> _items = [];
-  final _collection = TrackCollectionController();
+  final _collection = TrackCollectionController(sortsOnServer: true);
   int _total = 0;
   bool _loading = false;
 
@@ -211,6 +211,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
 
   /// Řazení, se kterým se načetly `_items` (server řadí po stránkách).
   TrackSort _serverSort = TrackSort.original;
+  bool _serverReversed = false;
   bool _initialLoadDone = false;
   Object? _error;
   ViewMode _viewMode = ViewMode.list;
@@ -221,8 +222,36 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
   @override
   void initState() {
     super.initState();
+    _restoreView();
+  }
+
+  // Řazení, směr a zobrazení Skladeb si zařízení pamatuje (OA1-03-2).
+  static const _prefSort = 'library.songs.sort';
+  static const _prefReversed = 'library.songs.reversed';
+  static const _prefGrid = 'library.songs.grid';
+
+  Future<void> _restoreView() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final sort = TrackSort.values.asNameMap()[prefs.getString(_prefSort) ?? ''];
+      if (sort != null) _collection.sort = sort;
+      _collection.reversed = prefs.getBool(_prefReversed) ?? false;
+      if (prefs.getBool(_prefGrid) == true) _viewMode = ViewMode.grid;
+    } catch (_) {}
+    if (!mounted) return;
+    _serverSort = _collection.sort;
+    _serverReversed = _collection.reversed;
     _collection.addListener(_onCollectionChanged);
     _loadMore();
+  }
+
+  Future<void> _saveView() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefSort, _collection.sort.name);
+      await prefs.setBool(_prefReversed, _collection.reversed);
+      await prefs.setBool(_prefGrid, _viewMode == ViewMode.grid);
+    } catch (_) {}
   }
 
   @override
@@ -235,7 +264,10 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
   // Řazení a Oblíbené dělá server po stránkách (OA1-03-3): dřív se kvůli
   // nim po 500 stahovala celá knihovna.
   void _onCollectionChanged() {
-    if (_collection.sort != _serverSort) _reload();
+    if (_collection.sort != _serverSort || _collection.reversed != _serverReversed) {
+      _saveView();
+      _reload();
+    }
   }
 
   static String _sortParam(TrackSort sort) => switch (sort) {
@@ -262,7 +294,13 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     try {
       final page = await ref
           .read(libraryRepositoryProvider)
-          .localTracks(limit: pageSize, offset: _items.length, sort: _sortParam(_serverSort), liked: _likedOnly);
+          .localTracks(
+            limit: pageSize,
+            offset: _items.length,
+            sort: _sortParam(_serverSort),
+            reverse: _serverReversed,
+            liked: _likedOnly,
+          );
       if (!mounted || gen != _generation) return;
       setState(() {
         _items.addAll(page.items);
@@ -286,6 +324,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     _generation++;
     setState(() {
       _serverSort = _collection.sort;
+      _serverReversed = _collection.reversed;
       _loading = false;
       _items = [];
       _total = 0;
@@ -318,7 +357,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
     }
     // Při novém řazení / filtru Oblíbené je seznam chvíli prázdný -- to
     // není prázdná knihovna.
-    if (_items.isEmpty && !_loading && !_likedOnly && _total == 0 && _serverSort == TrackSort.original) {
+    if (_items.isEmpty && !_loading && !_likedOnly && _total == 0 && _initialLoadDone) {
       return const EmptyState(
         icon: Symbols.library_music_rounded,
         message: 'Zatím žádné skladby – najdi si něco v Hledání a přidej do knihovny '
@@ -343,13 +382,21 @@ class _SongsTabState extends ConsumerState<_SongsTab> with AutomaticKeepAliveCli
               SliverToBoxAdapter(
                 child: TrackCollectionToolbar(
                   controller: _collection,
+                  originalSortLabel: 'Datum přidání',
+                  showDirection: true,
                   allTracks: _items,
                   visibleTracks: visible,
                   sourceLabel: _librarySourceLabel,
                   onRemoveSelected: (selected) => confirmRemoveFromLibrary(context, selected),
                   removeLabel: 'Odebrat z knihovny',
                   showFilter: false,
-                  trailing: ViewModeToggle(mode: _viewMode, onChanged: (mode) => setState(() => _viewMode = mode)),
+                  trailing: ViewModeToggle(
+                    mode: _viewMode,
+                    onChanged: (mode) {
+                      setState(() => _viewMode = mode);
+                      _saveView();
+                    },
+                  ),
                 ),
               ),
               SliverToBoxAdapter(

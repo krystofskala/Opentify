@@ -325,11 +325,12 @@ class LibraryRepository {
   /// `sort` (added / title / artist / duration) a `liked` řadí a filtrují na
   /// serveru po stránkách (OA1-03-3) -- dřív se kvůli nim stahovala celá
   /// knihovna.
-  Future<LocalTracksPage> localTracks({int limit = 100, int offset = 0, String sort = 'added', bool liked = false}) async {
+  Future<LocalTracksPage> localTracks({int limit = 100, int offset = 0, String sort = 'added', bool reverse = false, bool liked = false}) async {
     final json = await _api.getJson('/library/local-tracks', query: {
       'limit': '$limit',
       'offset': '$offset',
       if (sort != 'added') 'sort': sort,
+      if (reverse) 'reverse': 'true',
       if (liked) 'liked': 'true',
     });
     return LocalTracksPage.fromJson(json);

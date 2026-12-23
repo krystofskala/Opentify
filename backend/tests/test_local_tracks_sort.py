@@ -52,6 +52,8 @@ def test_sort_title_artist_duration_and_liked():
     assert titles(_get(sort="title")) == ["Čerešně", "Cesta", "Zebra"]  # č mezi c, ne za z
     assert titles(_get(sort="artist")) == ["Zebra", "Cesta", "Čerešně"]  # Abba, Čechomor, Žlutý pes
     assert titles(_get(sort="duration")) == ["Čerešně", "Cesta", "Zebra"]
+    assert titles(_get(sort="title", reverse="true")) == ["Zebra", "Cesta", "Čerešně"]
+    assert titles(_get(reverse="true")) == list(reversed(titles(_get())))
     liked = _get(liked="true")
     assert liked["total"] == 1 and titles(liked) == ["Zebra"]
     # Bez parametrů: všechny tři, stránkování drží součet.
