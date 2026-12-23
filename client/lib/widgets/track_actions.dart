@@ -290,45 +290,52 @@ class _TrackActionsSheet extends ConsumerWidget {
                 label: 'Přejít na rádio',
                 onTap: () => run(() => goToRadio(hostContext, RadioSeed.track, recording.id)),
               ),
-              // Ladění mixů a Pusť teď po interpretech (±, vratné).
-              _Item(
-                icon: Symbols.thumb_up_rounded,
-                label: 'Víc takových',
-                onTap: () => run(() => _feedback(ref, recording.id, toast, more: true)),
-              ),
-              _Item(
-                icon: Symbols.thumb_down_rounded,
-                label: 'Míň takových',
-                onTap: () => run(() => _feedback(ref, recording.id, toast, more: false)),
-              ),
-              // Puštěno pro někoho / na usínání: poslech zůstane v historii,
-              // jen doporučování ho nebere.
-              if (ref.watch(tasteExclusionsProvider).valueOrNull case final ex?)
-                _Item(
-                  icon: ex.recordings.contains(recording.id) ? Symbols.visibility_rounded : Symbols.visibility_off_rounded,
-                  label: ex.recordings.contains(recording.id) ? 'Počítat do vkusu' : 'Nepočítat do vkusu',
-                  onTap: () => run(() async {
-                    final exclude = !ex.recordings.contains(recording.id);
-                    try {
-                      await setTasteExclusion(ref, kind: 'recording', id: recording.id, excluded: exclude);
-                      toast(exclude ? 'Skladba se nebude počítat do vkusu' : 'Skladba se zase počítá do vkusu');
-                    } catch (e) {
-                      toast('Nepovedlo se: ${humanError(e)}');
-                    }
-                  }),
-                ),
-              // Důvod jen na vyžádání, nikdy u každé skladby.
-              _Item(
-                icon: Symbols.help_rounded,
-                label: 'Proč tohle?',
-                onTap: () => run(() async {
-                  try {
-                    final reason = await ref.read(playNowRepositoryProvider).why(recording.id);
-                    toast(reason.isEmpty ? 'Na tohle nemám dobrou odpověď' : reason);
-                  } catch (e) {
-                    toast('Nepodařilo se zjistit: ${humanError(e)}');
-                  }
-                }),
+              // Méně časté akce sbalené (OA1-06-1): hlavní menu bez rolování.
+              _Group(
+                icon: Symbols.tune_rounded,
+                label: 'Doporučování…',
+                children: [
+                  // Ladění mixů a Pusť teď po interpretech (±, vratné).
+                  _Item(
+                    icon: Symbols.thumb_up_rounded,
+                    label: 'Víc takových',
+                    onTap: () => run(() => _feedback(ref, recording.id, toast, more: true)),
+                  ),
+                  _Item(
+                    icon: Symbols.thumb_down_rounded,
+                    label: 'Míň takových',
+                    onTap: () => run(() => _feedback(ref, recording.id, toast, more: false)),
+                  ),
+                  // Puštěno pro někoho / na usínání: poslech zůstane v historii,
+                  // jen doporučování ho nebere.
+                  if (ref.watch(tasteExclusionsProvider).valueOrNull case final ex?)
+                    _Item(
+                      icon: ex.recordings.contains(recording.id) ? Symbols.visibility_rounded : Symbols.visibility_off_rounded,
+                      label: ex.recordings.contains(recording.id) ? 'Počítat do vkusu' : 'Nepočítat do vkusu',
+                      onTap: () => run(() async {
+                        final exclude = !ex.recordings.contains(recording.id);
+                        try {
+                          await setTasteExclusion(ref, kind: 'recording', id: recording.id, excluded: exclude);
+                          toast(exclude ? 'Skladba se nebude počítat do vkusu' : 'Skladba se zase počítá do vkusu');
+                        } catch (e) {
+                          toast('Nepovedlo se: ${humanError(e)}');
+                        }
+                      }),
+                    ),
+                  // Důvod jen na vyžádání, nikdy u každé skladby.
+                  _Item(
+                    icon: Symbols.help_rounded,
+                    label: 'Proč tohle?',
+                    onTap: () => run(() async {
+                      try {
+                        final reason = await ref.read(playNowRepositoryProvider).why(recording.id);
+                        toast(reason.isEmpty ? 'Na tohle nemám dobrou odpověď' : reason);
+                      } catch (e) {
+                        toast('Nepodařilo se zjistit: ${humanError(e)}');
+                      }
+                    }),
+                  ),
+                ],
               ),
               if (recording.releaseId != null)
                 _Item(
@@ -382,42 +389,48 @@ class _TrackActionsSheet extends ConsumerWidget {
                   if (ok) toast(isDisliked ? 'Zrušeno: Nelíbí se mi' : 'Označeno: Nelíbí se mi');
                 }),
               ),
-              // Stáhla se jiná verze (live, cover, úplně jiná píseň): zdroj se
-              // zapamatuje jako špatný a stáhne se jiný.
-              if (inLibrary || recording.availability.name == 'available')
-                _Item(
-                  icon: Symbols.sync_problem_rounded,
-                  label: 'Nahlásit špatné audio – stáhnout správné',
-                  onTap: () => run(() => reportWrongAudio(
-                        ProviderScope.containerOf(context, listen: false),
-                        messenger,
-                        recordingId: recording.id,
-                        title: recording.title,
-                      )),
-                ),
-              if (recording.releaseId != null)
-                _Item(
-                  icon: Symbols.hide_image_rounded,
-                  label: 'Nahlásit špatný obal alba',
-                  onTap: () => run(() => reportWrongCover(
-                        ProviderScope.containerOf(context, listen: false),
-                        messenger,
-                        releaseId: recording.releaseId!,
-                      )),
-                ),
+              _Group(
+                icon: Symbols.flag_rounded,
+                label: 'Nahlásit problém…',
+                children: [
+                  // Stáhla se jiná verze (live, cover, úplně jiná píseň): zdroj se
+                  // zapamatuje jako špatný a stáhne se jiný.
+                  if (inLibrary || recording.availability.name == 'available')
+                    _Item(
+                      icon: Symbols.sync_problem_rounded,
+                      label: 'Nahlásit špatné audio – stáhnout správné',
+                      onTap: () => run(() => reportWrongAudio(
+                            ProviderScope.containerOf(context, listen: false),
+                            messenger,
+                            recordingId: recording.id,
+                            title: recording.title,
+                          )),
+                    ),
+                  if (recording.releaseId != null)
+                    _Item(
+                      icon: Symbols.hide_image_rounded,
+                      label: 'Nahlásit špatný obal alba',
+                      onTap: () => run(() => reportWrongCover(
+                            ProviderScope.containerOf(context, listen: false),
+                            messenger,
+                            releaseId: recording.releaseId!,
+                          )),
+                    ),
+                  // Admin: špatně stažená skladba? Shazam ji poslechne na serveru.
+                  if (ref.watch(authProvider).valueOrNull?.user?.role == 'admin')
+                    _Item(
+                      icon: Symbols.graphic_eq_rounded,
+                      label: 'Něco nesedí? Zkontrolovat Shazamem',
+                      onTap: () => run(() => checkTrackWithShazam(hostContext, ref, recording)),
+                    ),
+                ],
+              ),
               if (inLibrary)
                 _Item(
                   icon: Symbols.delete_rounded,
                   label: 'Odebrat z knihovny',
                   destructive: true,
                   onTap: () => run(() => confirmRemoveFromLibrary(hostContext, [recording])),
-                ),
-              // Admin: špatně stažená skladba? Shazam ji poslechne na serveru.
-              if (ref.watch(authProvider).valueOrNull?.user?.role == 'admin')
-                _Item(
-                  icon: Symbols.graphic_eq_rounded,
-                  label: 'Něco nesedí? Zkontrolovat Shazamem',
-                  onTap: () => run(() => checkTrackWithShazam(hostContext, ref, recording)),
                 ),
             ],
           ),
@@ -444,6 +457,46 @@ class _Item extends StatelessWidget {
       leading: Icon(icon, color: color),
       title: Text(label, style: TextStyle(color: color)),
       onTap: onTap,
+    );
+  }
+}
+
+/// Sbalená skupina méně častých akcí (OA1-06-1): klepnutím se rozbalí
+/// přímo v menu; prázdná se neukáže.
+class _Group extends StatefulWidget {
+  const _Group({required this.icon, required this.label, required this.children});
+
+  final IconData icon;
+  final String label;
+  final List<Widget> children;
+
+  @override
+  State<_Group> createState() => _GroupState();
+}
+
+class _GroupState extends State<_Group> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.children.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          dense: true,
+          shape: AppShapes.md,
+          leading: Icon(widget.icon),
+          title: Text(widget.label),
+          trailing: Icon(_open ? Symbols.expand_less_rounded : Symbols.expand_more_rounded),
+          onTap: () => setState(() => _open = !_open),
+        ),
+        if (_open)
+          Padding(
+            padding: const EdgeInsets.only(left: AppSpacing.md),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.children),
+          ),
+      ],
     );
   }
 }

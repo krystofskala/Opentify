@@ -90,13 +90,6 @@ class _ArtistActionsSheet extends ConsumerWidget {
                   .read(favoriteArtistsProvider.notifier)
                   .toggle(hostContext, id: id, name: name, imageUrl: imageUrl),
             ),
-            // Nelíbí se: pryč ze všech mixů, rádií a doporučení.
-            // Ikona podle stavu, stejně jako menu skladby.
-            row(
-              disliked ? Symbols.heart_check_rounded : Symbols.heart_broken_rounded,
-              disliked ? 'Zrušit „Nelíbí se mi“' : 'Nelíbí se mi',
-              () => ref.read(dislikedArtistsProvider.notifier).toggle(hostContext, id: id, name: name),
-            ),
             row(
               later ? Symbols.event_busy_rounded : Symbols.schedule_rounded,
               later ? 'Odebrat z „Na později“' : 'Uložit na později',
@@ -114,6 +107,14 @@ class _ArtistActionsSheet extends ConsumerWidget {
               Symbols.ios_share_rounded,
               'Sdílet…',
               () => showShareSheet(hostContext, title: name, opentifyPath: '/artists/$id'),
+            ),
+            // Nelíbí se: pryč ze všech mixů, rádií a doporučení. Dole jako
+            // u skladby, ne mezi Oblíbenými (OA1-06-1).
+            // Ikona podle stavu, stejně jako menu skladby.
+            row(
+              disliked ? Symbols.heart_check_rounded : Symbols.heart_broken_rounded,
+              disliked ? 'Zrušit „Nelíbí se mi“' : 'Nelíbí se mi',
+              () => ref.read(dislikedArtistsProvider.notifier).toggle(hostContext, id: id, name: name),
             ),
           ],
         ),
