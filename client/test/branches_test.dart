@@ -38,6 +38,13 @@ void main() {
     expect(go(2, '/wrapped/2026'), isNull);
   });
 
+  test('podcasty, mluvené slovo a nástroje Profilu zůstávají v záložce (OA1-01-5)', () {
+    expect(go(2, '/podcasts/show/s1'), '/library/podcasts/show/s1');
+    expect(go(2, '/spoken/book/b1'), '/library/spoken/book/b1');
+    expect(go(3, '/download-requests'), '/profile/download-requests');
+    expect(go(3, '/playback-test'), '/profile/playback-test');
+  });
+
   test('unbranched', () {
     expect(unbranched('/search/playlists/p1'), '/playlists/p1');
     expect(unbranched('/library/releases/r1'), '/releases/r1');

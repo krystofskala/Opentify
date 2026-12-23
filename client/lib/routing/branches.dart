@@ -34,6 +34,12 @@ const detailHeads = {
   'games',
   'movies',
   'franchise',
+  // OA1-01-5: bez nich podcast nebo audiokniha otevřená z Knihovny
+  // přeskočila do záložky Domů.
+  'podcasts',
+  'spoken',
+  'download-requests',
+  'playback-test',
 };
 
 // Dřívější cesty sbírek v Knihovně -> název detailu (`/shazam` je rozpoznávání).
