@@ -117,6 +117,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // Kdo je přihlášený (OA1-07-1), pod tím verze appky.
+                  const _ProfileHeader(),
                   // Verze appky hned pod nadpisem -- ať je vidět, jestli update dorazil.
                   const _AppVersion(),
                   // Admin jedná za jiný profil -- pruh se "Zpět na můj".
@@ -152,8 +154,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     id: 'appearance',
                     icon: Symbols.contrast_rounded,
                     title: 'Vzhled',
-                    summary: 'Motiv, sklo nebo plné plochy, zrno',
-                    initiallyOpen: true,
+                    summary: 'Motiv, sklo nebo plné plochy, animace',
                     child: _AppearanceSettings(),
                   ),
                   const SizedBox(height: 12),
@@ -202,9 +203,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     id: 'music',
                     icon: Symbols.library_music_rounded,
                     title: 'Moje hudba',
-                    summary: isAdmin
-                        ? 'Import ze Spotify, export, kontrola stažených, lokální knihovna'
-                        : 'Import ze Spotify, export dat, ListenBrainz',
+                    summary: 'Objevy, historie, import ze Spotify, export dat',
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -227,17 +226,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         _ActionRow(
                           icon: Symbols.cloud_upload_rounded,
                           title: 'Import ze Spotify, Apple Music a YouTube Music',
-                          description: 'Spotify (spotify.com › Účet › Soukromí): „Údaje o účtu“ přijdou za pár dní – '
-                              'poslechy za poslední rok, playlisty a knihovna. „Rozšířená historie streamování“ '
-                              'trvá týdny, ale má celou historii (Wrapped za všechny roky). Nahrát můžeš obojí '
-                              'v libovolném pořadí, nic se nezapočítá dvakrát. Playlisty jdou i jako ZIP s CSV '
-                              '(např. z Exportify).\n'
-                              'YouTube Music: Google Takeout › jen „YouTube a YouTube Music“ › jen historie '
-                              '(a hudební knihovna) – malý ZIP, HTML i JSON. Poslechy se přidají k těm ze Spotify.\n'
-                              'Apple Music: privacy.apple.com › kopie dat › Média a nákupy Apple – nahraj ZIP '
-                              '„Informace o mediálních službách Apple“ (část 1). Poslechy i knihovna.',
-                          buttonLabel: 'Vybrat soubor…',
-                          onPressed: () => _importFromSpotify(context),
+                          description: 'Nahraj export poslechů, knihovny a playlistů – nic se nezapočítá dvakrát.',
+                          buttonLabel: 'Importovat…',
+                          onPressed: () => _showImportGuide(context),
                         ),
                         const _ImportedHistoryLine(),
                         _ActionRow(
@@ -250,55 +241,68 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ),
                         const _ListenBrainzRow(),
                         const _LastfmRow(),
-                        if (isAdmin) ...[
-                          _ActionRow(
-                            icon: Symbols.fact_check_rounded,
-                            title: 'Kontrola stažených',
-                            description: 'Skladby, u kterých nesedí délka nebo Shazam slyší něco jiného. '
-                                'Pusť si je a rozhodni: je to dobře, nebo stáhnout znovu.',
-                            buttonLabel: 'Projít',
-                            onPressed: () => context.push('/verify-downloads'),
-                          ),
-                          _ActionRow(
-                            icon: Symbols.inbox_rounded,
-                            title: 'Žádosti o stažení',
-                            description:
-                                'Co si kdo chce stáhnout a musíš schválit (velké audioknihy, audioknihy z internetu). '
-                                'Stejné jako tlačítka v upozornění na telefonu.',
-                            buttonLabel: 'Otevřít',
-                            onPressed: () => context.push('/download-requests'),
-                          ),
-                          _ActionRow(
-                            icon: Symbols.speed_rounded,
-                            title: 'Test přehrávání',
-                            description: 'Appka sama pustí asi 20 skladeb jako ty a změří, za jak dlouho začnou hrát. '
-                                'Výsledek dostane server, do poslechů se nic nepočítá.',
-                            buttonLabel: 'Otevřít',
-                            onPressed: () => context.push('/playback-test'),
-                          ),
-                          _ActionRow(
-                            icon: Symbols.folder_rounded,
-                            title: 'Lokální knihovna',
-                            description: 'Projde hudební soubory namapované z hostitele (proměnná MUSIC_DIR '
-                                'v .env), spáruje je na MusicBrainz podle tagů a dotáhne obaly. '
-                                'Běží na pozadí, u větší knihovny to chvíli potrvá.',
-                            buttonLabel: scanStatus.valueOrNull?.isRunning == true ? 'Skenuji…' : 'Skenovat knihovnu',
-                            onPressed: scanStatus.valueOrNull?.isRunning == true ? null : () => _startScan(context),
-                          ),
-                          scanStatus.maybeWhen(
-                            data: (status) => status.status == 'idle'
-                                ? const SizedBox.shrink()
-                                : Padding(
-                                    padding: const EdgeInsets.only(top: 12), child: _ScanStatusCard(status: status)),
-                            orElse: () => const SizedBox.shrink(),
-                          ),
-                        ],
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
                   // Profily (jen admin; ostatní sekci nevidí).
                   const ProfilesSection(),
+                  // Správa serveru jen pro admina (OA1-07-2), dřív v „Moje hudba“.
+                  if (isAdmin) ...[
+                    const SizedBox(height: 12),
+                    _Section(
+                      id: 'admin',
+                      icon: Symbols.admin_panel_settings_rounded,
+                      title: 'Správa serveru',
+                      summary: 'Kontrola stažených, žádosti, test přehrávání, lokální knihovna',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                      _ActionRow(
+                        icon: Symbols.fact_check_rounded,
+                        title: 'Kontrola stažených',
+                        description: 'Skladby, u kterých nesedí délka nebo Shazam slyší něco jiného. '
+                            'Pusť si je a rozhodni: je to dobře, nebo stáhnout znovu.',
+                        buttonLabel: 'Projít',
+                        onPressed: () => context.push('/verify-downloads'),
+                      ),
+                      _ActionRow(
+                        icon: Symbols.inbox_rounded,
+                        title: 'Žádosti o stažení',
+                        description:
+                            'Co si kdo chce stáhnout a musíš schválit (velké audioknihy, audioknihy z internetu). '
+                            'Stejné jako tlačítka v upozornění na telefonu.',
+                        buttonLabel: 'Otevřít',
+                        onPressed: () => context.push('/download-requests'),
+                      ),
+                      _ActionRow(
+                        icon: Symbols.speed_rounded,
+                        title: 'Test přehrávání',
+                        description: 'Appka sama pustí asi 20 skladeb jako ty a změří, za jak dlouho začnou hrát. '
+                            'Výsledek dostane server, do poslechů se nic nepočítá.',
+                        buttonLabel: 'Otevřít',
+                        onPressed: () => context.push('/playback-test'),
+                      ),
+                      _ActionRow(
+                        icon: Symbols.folder_rounded,
+                        title: 'Lokální knihovna',
+                        description: 'Projde hudební soubory namapované z hostitele (proměnná MUSIC_DIR '
+                            'v .env), spáruje je na MusicBrainz podle tagů a dotáhne obaly. '
+                            'Běží na pozadí, u větší knihovny to chvíli potrvá.',
+                        buttonLabel: scanStatus.valueOrNull?.isRunning == true ? 'Skenuji…' : 'Skenovat knihovnu',
+                        onPressed: scanStatus.valueOrNull?.isRunning == true ? null : () => _startScan(context),
+                      ),
+                      scanStatus.maybeWhen(
+                        data: (status) => status.status == 'idle'
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 12), child: _ScanStatusCard(status: status)),
+                        orElse: () => const SizedBox.shrink(),
+                      ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   const _LogoutButton(),
                 ],
@@ -314,6 +318,61 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   // Wrapped 2025 pak počítal jen říjen–prosinec).
   static const _accountOnlyHint =
       'tohle je jen poslední rok – celou historii si na Spotify vyžádej jako „Rozšířenou historii streamování“';
+
+  /// Výběr služby s návodem jen pro ni (OA1-07-2); dřív 12 řádků textu
+  /// přímo v Profilu. Nahrání je pro všechny služby stejné.
+  Future<void> _showImportGuide(BuildContext context) async {
+    const guides = [
+      (
+        'Spotify',
+        'spotify.com › Účet › Soukromí. „Údaje o účtu“ přijdou za pár dní: poslední rok poslechů, '
+            'playlisty a knihovna. „Rozšířená historie streamování“ trvá týdny, ale má celou historii '
+            '(Wrapped za všechny roky). Můžeš nahrát obojí v libovolném pořadí. Playlisty jdou i jako ZIP s CSV '
+            '(např. z Exportify).'
+      ),
+      (
+        'YouTube Music',
+        'Google Takeout › vyber jen „YouTube a YouTube Music“ › jen historii (a hudební knihovnu). '
+            'Přijde malý ZIP, nahraj ho celý.'
+      ),
+      (
+        'Apple Music',
+        'privacy.apple.com › Získat kopii dat › Média a nákupy Apple. Nahraj ZIP „Informace o mediálních '
+            'službách Apple“ (část 1): poslechy i knihovna.'
+      ),
+    ];
+    final pick = await showGlassSheet<bool>(
+      context,
+      builder: (sheet) => GlassSheet(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Odkud importovat', style: Theme.of(sheet).textTheme.titleMedium),
+              const SizedBox(height: AppSpacing.xs),
+              for (final (name, guide) in guides)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(name),
+                  childrenPadding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  expandedAlignment: Alignment.centerLeft,
+                  children: [Text(guide, style: Theme.of(sheet).textTheme.bodySmall)],
+                ),
+              const SizedBox(height: AppSpacing.sm),
+              GlassButton(
+                label: 'Vybrat soubor…',
+                icon: Symbols.upload_file_rounded,
+                onPressed: () => Navigator.of(sheet).pop(true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (pick == true && context.mounted) await _importFromSpotify(context);
+  }
 
   Future<void> _importFromSpotify(BuildContext context) async {
     final picked = await FilePicker.platform.pickFiles(
@@ -453,6 +512,35 @@ class _ScanStatusCard extends StatelessWidget {
 /// Profil › Vzhled: motiv (Systém / Světlý / Tmavý), styl ploch (Liquid
 /// Glass / Bez skla) a zrno. Jemné ladění skla je ve vnořené sbalené
 /// skupině -- v režimu "Bez skla" se vůbec neukazuje.
+/// Jméno přihlášeného profilu nahoře v Profilu (OA1-07-1).
+class _ProfileHeader extends ConsumerWidget {
+  const _ProfileHeader();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final name = ref.watch(authProvider).valueOrNull?.user?.name ?? '';
+    if (name.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: theme.colorScheme.primaryContainer,
+            child: Text(
+              name.characters.first.toUpperCase(),
+              style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onPrimaryContainer),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(child: Text(name, style: theme.textTheme.titleLarge, overflow: TextOverflow.ellipsis)),
+        ],
+      ),
+    );
+  }
+}
+
 class _AppearanceSettings extends ConsumerWidget {
   const _AppearanceSettings();
 
@@ -505,8 +593,42 @@ class _AppearanceSettings extends ConsumerWidget {
             ),
           ),
         ),
+        const SizedBox(height: 16),
+        _SwitchRow(
+          title: 'Omezit animace',
+          subtitle: 'Méně pohybu: bez pružin, plynutí a samostatného posouvání. Platí jen pro toto zařízení '
+              '(zapne se i samo, když máš omezení pohybu v systému; na webu v telefonu je zapnuté výchozí, ať se nic nesekne).',
+          value: ref.watch(reducedMotionProvider),
+          onChanged: ref.read(reducedMotionProvider.notifier).set,
+        ),
+        // Zbytek vzhledu sbalený (OA1-07-1): běžně stačí motiv, styl a animace.
+        const SizedBox(height: 8),
+        const _Section(
+          id: 'appearance-advanced',
+          icon: Symbols.tune_rounded,
+          title: 'Pokročilé',
+          summary: 'Pozadí, zrno, ladění skla, tipy',
+          nested: true,
+          child: _AdvancedAppearance(),
+        ),
+      ],
+    );
+  }
+}
+
+/// Pokročilé nastavení vzhledu (OA1-07-1): pozadí, zrno, systémové sklo,
+/// ladění skla a drobnosti -- sbalené pod „Pokročilé“.
+class _AdvancedAppearance extends ConsumerWidget {
+  const _AdvancedAppearance();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final glassOff = ref.watch(glassOffProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         if (systemGlassSupported && !glassOff) ...[
-          const SizedBox(height: 12),
           _SwitchRow(
             title: 'Systémové sklo (iOS 26)',
             subtitle: 'Lišta karet a mini přehrávač ze skutečného Liquid Glass jako v Apple Music – '
@@ -515,7 +637,7 @@ class _AppearanceSettings extends ConsumerWidget {
             onChanged: ref.read(systemGlassProvider.notifier).set,
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Text('Pozadí', style: theme.textTheme.titleSmall),
         Text(
           ref.watch(backgroundV2Provider)
@@ -537,14 +659,6 @@ class _AppearanceSettings extends ConsumerWidget {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        _SwitchRow(
-          title: 'Omezit animace',
-          subtitle: 'Méně pohybu: bez pružin, plynutí a samostatného posouvání. Platí jen pro toto zařízení '
-              '(zapne se i samo, když máš omezení pohybu v systému; na webu v telefonu je zapnuté výchozí, ať se nic nesekne).',
-          value: ref.watch(reducedMotionProvider),
-          onChanged: ref.read(reducedMotionProvider.notifier).set,
         ),
         const SizedBox(height: 12),
         Text('Zrno na pozadí', style: theme.textTheme.titleSmall),
@@ -794,7 +908,7 @@ void openProfileSection(BuildContext context, WidgetRef ref, String id) {
 }
 
 /// Skupiny otevřené, dokud si uživatel nic nepřepnul.
-const _defaultOpen = {'appearance'};
+const _defaultOpen = <String>{}; // vše sbalené (OA1-07-1)
 
 /// Sbalitelná skupina: hlavička (ikona, název, co v ní je) a obsah.
 class _Section extends ConsumerWidget {
