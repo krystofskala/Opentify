@@ -503,8 +503,10 @@ class _AllResults extends ConsumerWidget {
           artistSection,
           albumsSection
         ],
-        _VersionsSection(query: query),
         if (mainDone) ...[
+          // Verze sdílí dotaz se spolupracemi -- taky až po hlavních
+          // (revize OA1-OPR, nález 4).
+          _VersionsSection(query: query),
           _WorksSection(query: query),
           _PlaylistsSection(query: query),
           _SoundcloudSection(query: query),
