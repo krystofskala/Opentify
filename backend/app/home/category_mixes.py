@@ -227,7 +227,7 @@ def _familiar(taste: pm.Taste, artists: dict[str, float], rng: random.Random) ->
     fallback = [r for r in taste.library if taste.artist_of.get(r) in artists and r not in liked_or_played]
     from app.home import guard
 
-    gd = guard.load(g.home_user())  # společný filtr (OP-ALG1)
+    gd = guard.load(g.home_user(), seasonal=True)  # společný filtr (OP-ALG1), bez koled (VAN2)
     preferred = [r for r in preferred if gd.allowed(r, taste.artist_of.get(r))]
     fallback = [r for r in fallback if gd.allowed(r, taste.artist_of.get(r))]
     if taste.activation is not None:
@@ -298,7 +298,7 @@ async def _genre_mix(c: Category, taste: pm.Taste, shares: dict[str, dict[str, f
         new += [x for x in (radio[i : i + 1] + near[i : i + 1]) if x not in new]
     from app.home import novelty
 
-    new = await asyncio.to_thread(novelty.filter_new, g.home_user(), new, taste.activation)  # společný filtr
+    new = await asyncio.to_thread(novelty.filter_new, g.home_user(), new, taste.activation, seasonal=True)  # společný filtr
     top_artists = sorted(members, key=lambda a: -taste.artist_weight[a])
     return familiar, new[:want], top_artists
 
@@ -433,7 +433,7 @@ async def _mood_mix(
     artist_of = await asyncio.to_thread(pm._artists_of, ids)
     from app.home import novelty
 
-    ids = await asyncio.to_thread(novelty.filter_new, g.home_user(), ids, taste.activation)  # společný filtr
+    ids = await asyncio.to_thread(novelty.filter_new, g.home_user(), ids, taste.activation, seasonal=True)  # společný filtr
     new = pm._cap_per_artist(ids, artist_of, 2)[:want]
     top_artists = mix_artists or sorted(members, key=lambda a: (-members[a], -taste.artist_weight[a]))
     return familiar, new, top_artists
@@ -526,6 +526,7 @@ async def _build_trial_v2(
         return
     names = [taste.artist_name[a] for a in top_artists[:2] if a in taste.artist_name]
     g._save_playlist(
+        seasonal=True,  # bez koled (VAN2)
         owner=g.home_user(),
         source=f"{_source(c.id)}:v2",
         title=f"Tvůj mix · {c.title} · v2 (zkouška)",
@@ -570,6 +571,7 @@ async def build_category_mix(c: Category, taste: pm.Taste | None = None, shares:
         if (len(familiar) >= MIN_FAMILIAR or ready) and len(tracks) >= MIN_MIX_SIZE:
             names = [taste.artist_name[a] for a in top_artists[:2] if a in taste.artist_name]
             playlist_id = g._save_playlist(
+                seasonal=True,  # bez koled (VAN2)
                 owner=g.home_user(),
                 source=_source(c.id),
                 title=f"Tvůj mix · {c.title}",

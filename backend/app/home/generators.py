@@ -160,8 +160,11 @@ def _save_playlist(
     cover_urls: list[str],
     ttl: timedelta,
     origins: dict[str, str] | None = None,
+    seasonal: bool = False,
 ) -> str:
-    """`origins`: skladba -> odkud ji skládání vzalo (PlaylistItem.origin)."""
+    """`origins`: skladba -> odkud ji skládání vzalo (PlaylistItem.origin).
+    `seasonal=True`: ne-vánoční playlist, koledy ven i tady (VAN2, pojistka
+    za guard.load(seasonal=True) pro cesty, které společný filtr míjejí)."""
     origins = origins or {}
     with Session(engine) as session:
         found = session.exec(select(Playlist).where(Playlist.owner_user_id == owner, Playlist.source == source)).all()
@@ -185,6 +188,11 @@ def _save_playlist(
         from app.home.obtainable import swap_failed
 
         recording_ids = swap_failed(recording_ids)
+        if seasonal:
+            from app.home.guard import seasonal_ids
+
+            carols = seasonal_ids(recording_ids, session)
+            recording_ids = [r for r in recording_ids if r not in carols]
         if not source.startswith(("personal:year:", "personal:decade:", "personal:on-repeat")):
             recording_ids = _drop_version_twins(session, recording_ids)
         for position, recording_id in enumerate(without_disliked(owner, recording_ids)):

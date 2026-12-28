@@ -329,7 +329,7 @@ async def build(user_id: str, day: str) -> int:
     memory = await asyncio.to_thread(pm._mix_memory, mkey, day, taste)
     order = day_order(weights, random.Random(f"{user_id}:{day}:v2-order"), memory)
     clusters = (await clusters_v1(taste, weights, order))[:CORE_SLOTS]
-    gd = await asyncio.to_thread(guard.load, user_id)
+    gd = await asyncio.to_thread(guard.load, user_id, seasonal=True)  # bez koled (VAN2)
     known = taste.known
     liked_or_played = set(taste.liked) | set(counts)
     labels: dict[int, str] = {}
@@ -382,7 +382,7 @@ async def build(user_id: str, day: str) -> int:
         featured = pm._featured_artists(cluster, taste, memory, rng)
         seeds = [d for d in [await pm._deezer_id(taste, a) for a in featured] if d] or cluster.radio_seeds
         new = await pm._new_tracks_from(seeds, known | used | memory.offered_new, rng, new_target * 3)
-        new = await asyncio.to_thread(novelty.filter_new, user_id, new, taste.activation)
+        new = await asyncio.to_thread(novelty.filter_new, user_id, new, taste.activation, seasonal=True)
         if cluster.kind.startswith("mood:"):
             mood = cluster.kind.split(":", 1)[1]
             scores = await asyncio.to_thread(_mood_scores, new, mood)
@@ -424,6 +424,7 @@ async def build(user_id: str, day: str) -> int:
     prefix = LIVE_SOURCE if live else SOURCE
     for n, (tracks, description, cover_artists, origins) in enumerate(built, start=1):
         g._save_playlist(
+            seasonal=True,  # bez koled (VAN2)
             owner=user_id,
             source=f"{prefix}{n}",
             title=f"Denní mix {n}" if live else f"Denní mix {n} · v2 (zkouška)",

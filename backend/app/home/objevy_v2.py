@@ -98,7 +98,7 @@ async def build(user_id: str, week: str) -> int:
     clusters = (await daily_v2.clusters_v1(taste, weights, order))[:MAX_CLUSTERS]
     if not clusters:
         return 0
-    gd = await asyncio.to_thread(guard.load, user_id)
+    gd = await asyncio.to_thread(guard.load, user_id, seasonal=True)  # bez koled (VAN2)
     known_artists = {a for a, w in taste.artist_weight.items() if w > 0} | set(taste.artist_of.values())
     exclude = set(taste.known)
     per_cluster: list[list[str]] = []
@@ -110,7 +110,7 @@ async def build(user_id: str, week: str) -> int:
             continue
         crng = random.Random(f"{user_id}:{week}:objevy-v2:{index}")
         new = await _radio_new(seeds[:4], exclude, crng)
-        new = await asyncio.to_thread(novelty.filter_new, user_id, new, taste.activation)
+        new = await asyncio.to_thread(novelty.filter_new, user_id, new, taste.activation, seasonal=True)
         cluster_artist = await asyncio.to_thread(pm._artists_of, new)
         new = [r for r in new if gd.allowed(r, cluster_artist.get(r))]
         artist_of.update(cluster_artist)
@@ -148,6 +148,7 @@ async def build(user_id: str, week: str) -> int:
     if len(tracks) < MIN_SIZE:
         return 0
     g._save_playlist(
+        seasonal=True,  # bez koled (VAN2)
         owner=user_id,
         source="personal:discover-weekly",
         title="Objevy týdne",

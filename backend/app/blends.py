@@ -76,7 +76,7 @@ def _guard(session: Session, user_ids: list[str]):
     """Co nechce aspoň jeden z dvojice (app/home/guard.py)."""
     from app.home import guard
 
-    out = guard.Guard()
+    out = guard.Guard(seasonal=True)  # bez koled (VAN2)
     for uid in user_ids:
         out = out.merge(guard.load(uid, session))
     return out
@@ -142,7 +142,7 @@ async def _similar_for(seeds: list[str], users: list[str], exclude: set[str], rn
     except Exception:  # noqa: BLE001 -- doplněk; Blend vznikne i bez něj
         return []
     for uid in users:
-        cands = await asyncio.to_thread(novelty.filter_new, uid, cands)
+        cands = await asyncio.to_thread(novelty.filter_new, uid, cands, seasonal=True)
     return cands[:want]
 
 
@@ -173,6 +173,7 @@ def _save(blend_id: str, mixes: dict[str, list[str]]) -> int:
                     session.commit()
                 continue
             g._save_playlist(
+                seasonal=True,  # bez koled (VAN2)
                 owner=owner,
                 source=source_for(blend_id, kind),
                 title=f"{title} · ty & {partner_name}",

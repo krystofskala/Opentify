@@ -97,8 +97,8 @@ def test_build_sklada_z_vice_skupin_jeden_interpret_jednou(monkeypatch):
     import app.home.guard as guard
     import app.home.taste_bridge as tb
 
-    monkeypatch.setattr(novelty, "filter_new", lambda u, ids, act: ids)
-    monkeypatch.setattr(guard, "load", lambda u: SimpleNamespace(allowed=lambda r, a, **k: True))
+    monkeypatch.setattr(novelty, "filter_new", lambda u, ids, act, **k: ids)
+    monkeypatch.setattr(guard, "load", lambda u, **k: SimpleNamespace(allowed=lambda r, a, **k: True))
 
     async def no_styles(ids):
         return {}

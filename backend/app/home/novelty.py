@@ -20,8 +20,9 @@ from sqlmodel import Session, select
 from app.db import engine
 
 
-def filter_new(user_id: str, recording_ids: list[str], act=None, guard=None) -> list[str]:
-    """Pravidla v app/home/guard.py (jedna sada pro všechna skládání)."""
+def filter_new(user_id: str, recording_ids: list[str], act=None, guard=None, *, seasonal: bool = False) -> list[str]:
+    """Pravidla v app/home/guard.py (jedna sada pro všechna skládání).
+    `seasonal=True` (nebo guard se seasonal) = bez koled (VAN2)."""
     from app.catalog.availability import recording_artist_name
     from app.home import activation as av
     from app.home import guard as gd
@@ -32,7 +33,9 @@ def filter_new(user_id: str, recording_ids: list[str], act=None, guard=None) -> 
         return []
     act = act if act is not None else av.cached(user_id)
     with Session(engine) as session:
-        guard = guard if guard is not None else gd.load(user_id, session)
+        guard = guard if guard is not None else gd.load(user_id, session, seasonal=seasonal)
+        if guard.seasonal:
+            gd.seasonal_ids(ids, session)  # jeden dotaz místo jednoho na skladbu
         recs = {
             r.id: r for r in session.exec(select(Recording).where(Recording.id.in_(ids))).all()  # type: ignore[attr-defined]
         }

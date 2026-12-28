@@ -181,7 +181,7 @@ async def compute(user_id: str, today: date | None = None) -> dict:
         near = await lt.similar_track_ids(seeds, heard, rng, PATH_SIZE * 2, skip_artists=skip_names, deadline=20.0)
     except Exception:  # noqa: BLE001
         near = []
-    near = await asyncio.to_thread(novelty.filter_new, user_id, near, act)
+    near = await asyncio.to_thread(novelty.filter_new, user_id, near, act, seasonal=True)
     near = await _fitting(near, wave.artists)
     near = [r for r in near if act.artist_of.get(r) not in family_artists][:PATH_SIZE]
     if near:
@@ -214,7 +214,7 @@ async def compute(user_id: str, today: date | None = None) -> dict:
         members = set(scene.artists) | set(scene.tail)
         from app.home import guard
 
-        gd = await asyncio.to_thread(guard.load, user_id)  # společný filtr (OP-ALG1)
+        gd = await asyncio.to_thread(guard.load, user_id, seasonal=True)  # společný filtr (OP-ALG1), bez koled (VAN2)
         pool = [r for r in act.total if act.artist_of.get(r) in members and gd.allowed(r, act.artist_of.get(r))]
         former = set(act.former_loves()[:300])
         fam = _weighted_order(
@@ -252,7 +252,11 @@ async def compute(user_id: str, today: date | None = None) -> dict:
         jumps.append((spark[s.id] ** 0.5 * hist * light * rng.uniform(0.8, 1.2), s))
     if jumps:
         scene = max(jumps, key=lambda x: x[0])[1]
-        entry = [r for r, _ in spark_tracks.get(scene.id, Counter()).most_common(3)]
+        from app.home.guard import seasonal_ids
+
+        sparks = [r for r, _ in spark_tracks.get(scene.id, Counter()).most_common(10)]
+        carols = await asyncio.to_thread(seasonal_ids, sparks)  # bez koled (VAN2)
+        entry = [r for r in sparks if r not in carols][:3]
         members = set(scene.artists) | set(scene.tail)
         jseeds = entry + [r for r in _weighted_order(
             [r for r in act.total if act.artist_of.get(r) in members], lambda r: act.long.get(r, 0.0) + 1e-6, rng
@@ -261,7 +265,7 @@ async def compute(user_id: str, today: date | None = None) -> dict:
             new = await lt.similar_track_ids(jseeds, heard, rng, PATH_SIZE, deadline=20.0)
         except Exception:  # noqa: BLE001
             new = []
-        new = await asyncio.to_thread(novelty.filter_new, user_id, new, act)
+        new = await asyncio.to_thread(novelty.filter_new, user_id, new, act, seasonal=True)
         new = await _fitting(new, scene.artists)
         paths["skok"] = {"scene": scene.id, "ids": entry + new[: PATH_SIZE - len(entry)], "label": scene.label,
                          "lastYear": scene.last_year}
@@ -306,6 +310,7 @@ def _save_mixes(user_id: str, data: dict) -> None:
         label = (p.get("label") or "").split(",")[0].strip()
         desc = what.format(label=label or "staré scéně", year=p.get("lastYear") or "dávno")
         g._save_playlist(
+            seasonal=True,  # bez koled (VAN2)
             owner=user_id, source=source, title=title, description=f"Po vlně {wave}: {desc}",
             kind=PlaylistKind.PERSONAL_MIX, section="mixes", recording_ids=ids,
             cover_urls=g._covers_for(ids), ttl=timedelta(days=2),

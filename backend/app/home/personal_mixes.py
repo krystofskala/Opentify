@@ -696,7 +696,7 @@ async def build_daily_mixes() -> int:
     # přeskakované a nabídnuté-nepuštěné slabší, nelíbí se ven.
     from app.home import guard
 
-    gd = await asyncio.to_thread(guard.load, g.home_user())
+    gd = await asyncio.to_thread(guard.load, g.home_user(), seasonal=True)  # bez koled (VAN2)
     later_used: set[str] = set()
     used_today: set[str] = set()
     results: list[tuple[int, Cluster, list[str], str, list[str]]] = []
@@ -797,7 +797,7 @@ async def build_daily_mixes() -> int:
         new = [r for pair in zip_longest(from_lastfm, from_radio) for r in pair if r]
         from app.home import novelty
 
-        new = await asyncio.to_thread(novelty.filter_new, g.home_user(), new, taste.activation)
+        new = await asyncio.to_thread(novelty.filter_new, g.home_user(), new, taste.activation, seasonal=True)
         # Strop interpreta platí pro celý mix -- nové od interpreta, který už
         # má mezi známými 3 skladby, se nepřidají (dřív 3 známé + 2 nové).
         new_artist = await asyncio.to_thread(_artists_of, new)
@@ -891,6 +891,7 @@ async def build_daily_mixes() -> int:
     for built, (_idx, cluster, tracks, description, featured) in enumerate(results, start=1):
         groups[str(built)] = cluster.artists[:15]
         g._save_playlist(
+            seasonal=True,  # bez koled (VAN2)
             owner=g.home_user(),
             source=f"personal:daily-mix:{built}",
             title=f"Denní mix {built}",
@@ -1511,7 +1512,7 @@ async def build_discover_weekly() -> int:
         # přeskočených / pauzy -- společný filtr všech mixů (app/home/novelty.py).
         from app.home import novelty
 
-        ids = await asyncio.to_thread(novelty.filter_new, g.home_user(), ids, taste.activation)
+        ids = await asyncio.to_thread(novelty.filter_new, g.home_user(), ids, taste.activation, seasonal=True)
         ids = await _near_seed(ids, seed_of.get(rid, ""), styles)
         ids = ids[: 2 if len(ranked) < 20 else 1]
         per_seed_count[seed_of.get(rid, "")] += len(ids)
@@ -1531,7 +1532,7 @@ async def build_discover_weekly() -> int:
             top = [t for t in top if not _is_junk(t) and (t.get("rank") or 0) < BIG_HIT_RANK]
             ids = [r for r in await asyncio.to_thread(g._ingest_tracks, top)
                    if r not in exclude and r not in picked]
-            ids = await asyncio.to_thread(novelty.filter_new, g.home_user(), ids, taste.activation)
+            ids = await asyncio.to_thread(novelty.filter_new, g.home_user(), ids, taste.activation, seasonal=True)
             ids = await _near_seed(ids, seed_of.get(rid, ""), styles)
             picked.extend(ids[:3])
     logger.info("objevy týdne: semínek %d, kandidátů %d, vybráno %d", len(seeds), len(ranked), len(picked))
@@ -1543,6 +1544,7 @@ async def build_discover_weekly() -> int:
     rng.shuffle(picked)
     picked = await energy_flow.smooth(picked, await asyncio.to_thread(_recording_artists, picked))
     g._save_playlist(
+        seasonal=True,  # bez koled (VAN2)
         owner=g.home_user(),
         source="personal:discover-weekly",
         title="Objevy týdne",
@@ -1768,6 +1770,7 @@ async def _save_mix_nove_trial(taste: Taste, results: list[tuple[int, list[str],
     results.sort(key=lambda r: r[0])
     for built, (_idx, tracks, description, featured, origins) in enumerate(results, start=1):
         g._save_playlist(
+            seasonal=True,  # bez koled (VAN2)
             owner=g.home_user(),
             source=f"personal:mix-nove:daily-mix:{built}",
             title=f"Denní mix {built} · nový (zkouška)",
